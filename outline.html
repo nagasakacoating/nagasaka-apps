@@ -797,6 +797,15 @@ const WORKER_REQUIRED = '担当者を選択してください。';
 function hasWorkOrderWorker(order) {
   return !!(order.workerId && String(order.workerName||'').trim());
 }
+// A plan is identified by its document and assigned worker, never its product.
+function workPlanWorkerId(order) {
+  return order.assignedWorkerId || order.workerId || '';
+}
+function requirePlanWorker(order, workerId) {
+  if ((order.assignedWorkerId && order.assignedWorkerId!==workerId) ||
+      (order.individualPlan && order.assignedWorkerId!==workerId))
+    throw new Error('担当者が変わりました。計画表を確認してください。');
+}
 async function requireRegisteredWorker(tx, workerId) {
   if(!workerId)throw new Error(WORKER_REQUIRED);
   const snapshot=await tx.get(db.collection('workers').doc(workerId));
@@ -838,8 +847,9 @@ async function startWorkOrder({order,hinban,procId,payload}){
     if(current.qrBlocked||(localBlock&&current.qrUnlockOf!==localBlock.lockId))
       throw new Error('管理者の解除が必要です。');
     const worker=await requireRegisteredWorker(tx,payload.workerId);
-    if(current.individualPlan && current.assignedWorkerId!==worker.id)
+    if((current.assignedWorkerId||'')!==(order.assignedWorkerId||''))
       throw new Error('担当者が変わりました。計画表を確認してください。');
+    requirePlanWorker(current,worker.id);
     const ms=isTask||current.individualPlan?.freeText?null:await tx.get(db.collection('outlineMaster').doc(hinban));
     const usesQr=!isTask&&!current.individualPlan?.freeText&&(current.qrMode==='kanban-v1'||(ms?.exists&&kanbanRules(ms.data()).length>0));
     if(usesQr){
@@ -7193,7 +7203,7 @@ function changeWorkOrderWorker(order, nextWorker, notes, user) {
   return updateWorkRun(order,async (current,tx)=>{
     const worker=await requireRegisteredWorker(tx,nextWorker.id);
     if(hasWorkOrderWorker(current)&&current.workerId===worker.id)throw new Error('別の担当者を選択してください。');
-    if(current.individualPlan) throw new Error('個別作業指示の担当者は変更できません。');
+    if(current.individualPlan || current.assignedWorkerId) throw new Error('個別作業指示の担当者は変更できません。');
     return workerHandoffPatch(current,worker,notes,user,workerHandoffTime(current));
   },{allowMissingWorker:true});
 }
@@ -7244,7 +7254,7 @@ async function continueWorkOrder(order, workerId, user, review={}) {
     const worker=await requireRegisteredWorker(tx,workerId);
     const at=workerHandoffTime(current);
     const changesWorker=!hasWorkOrderWorker(current)||current.workerId!==worker.id;
-    if(current.individualPlan && worker.id!==current.assignedWorkerId) throw new Error('個別作業指示の担当者は変更できません。');
+    requirePlanWorker(current,worker.id);
     const patch=changesWorker?workerHandoffPatch(current,worker,{},user,at):{workerName:worker.name};
     if(current.status!=='paused')return patch;
     return {...patch,...reviewedResumePatch(current,order,selected,at,user)};
@@ -7266,7 +7276,7 @@ async function reopenCompletedWorkOrder(order,user) {
     const localBlock=qrReadLocal(order.id);
     if(current.qrBlocked||(localBlock&&current.qrUnlockOf!==localBlock.lockId))throw new Error('管理者の解除が必要です。');
     const worker=await requireRegisteredWorker(tx,current.workerId);
-    if(current.individualPlan&&worker.id!==current.assignedWorkerId)throw new Error('個別作業指示の担当者は変更できません。');
+    requirePlanWorker(current,worker.id);
     if(!Number.isFinite(current.endAt)||current.endAt<current.startAt)throw new Error('作業状態が変わりました。計画表を確認してください。');
     const at=Math.max(Date.now(),current.endAt);
     const pauses=[...(current.pauses||[]),{type:'completion',from:current.endAt,to:at,
@@ -7920,6 +7930,8 @@ function WorkPlanScreen({
   } = useLang();
   const [startOrder,setStartOrder]=useState(null);
   const [workerId,setWorkerId]=useState('');
+  const [selectedPlanWorkerId,setSelectedPlanWorkerId]=useState(planWorkerId||'');
+  useEffect(()=>setSelectedPlanWorkerId(planWorkerId||''),[planWorkerId]);
   const [workerBusy,setWorkerBusy]=useState(false);
   const [workerError,setWorkerError]=useState('');
   const [unlockOrder,setUnlockOrder]=useState(null);
@@ -7948,11 +7960,12 @@ function WorkPlanScreen({
   function openWorkerSelection(order) {
     const current=orders[order.id]||order;
     if(kanbanOrderNeedsUnlock(current)){openManagerUnlock(current);return;}
-    if (order.individualPlan) {
-      const assigned = workers[order.assignedWorkerId];
+    if (current.individualPlan || current.assignedWorkerId) {
+      const assigned = workers[current.assignedWorkerId];
       if (!assigned?.name?.trim()) { showBiDialog('alert',WORKER_REQUIRED); return; }
-      if (order.status==='pending') onOpenSheet(order,assigned);
-      else onResume(order);
+      if (current.status==='pending') onOpenSheet(current,assigned);
+      else if(current.workerId===assigned.id) onResume(current);
+      else showBiDialog('alert','担当者が変わりました。計画表を確認してください。');
       return;
     }
     setWorkerId('');
@@ -7993,7 +8006,7 @@ function WorkPlanScreen({
   const stamp = `${now.getFullYear()}/${pad2(now.getMonth() + 1)}/${pad2(now.getDate())} (${wd}) ${fmtHM(now)}`;
   const stamp_id = stamp.replace('(' + wd + ')', '(' + ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'][now.getDay()] + ')');
   const wlist = Object.values(workers || {}).sort((a, b) => (a.order || 0) - (b.order || 0));
-  const rows=workPlanTimeline(orders,proc.id,date,settings).filter(o=>!planWorkerId||(o.individualPlan?(o.assignedWorkerId===planWorkerId):(o.workerId===planWorkerId)));
+  const rows=workPlanTimeline(orders,proc.id,date,settings).filter(o=>!selectedPlanWorkerId||workPlanWorkerId(o)===selectedPlanWorkerId);
   const nextRow = rows.filter(o=>['pending','running','paused'].includes(o.status))
     .sort((a,b)=>a._planStart-b._planStart)[0];
   const showBreakTargets=supportsIndividualPlan(proc.id);
@@ -8046,13 +8059,20 @@ function WorkPlanScreen({
       overflow: 'hidden',
       textOverflow: 'ellipsis',
       whiteSpace: 'normal'
-    }}>🏭 <BiText value={proc.ja} />{planWorkerId&&<>　｜ 👤 {workers[planWorkerId]?.name||''}</>}</div>} />
+    }}>🏭 <BiText value={proc.ja} />{selectedPlanWorkerId&&<>　｜ 👤 {workers[selectedPlanWorkerId]?.name||''}</>}</div>} />
       <div style={{
       flex: 1,
       overflowY: 'auto',
       padding: '16px 24px'
     }}>
-        <div style={{display:'flex',marginBottom:14}}>
+        <div style={{display:'flex',gap:16,flexWrap:'wrap',alignItems:'center',marginBottom:14}}>
+          <label style={{display:'flex',alignItems:'center',gap:8,fontWeight:700}}>
+            <BiText value="担当者"/>
+            <LocalizedSelect aria-label={t('担当者')} value={selectedPlanWorkerId} onChange={e=>setSelectedPlanWorkerId(e.target.value)} style={{minWidth:180,minHeight:44,fontSize:16}}>
+              <LocalizedOption value="">全員</LocalizedOption>
+              {wlist.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
+            </LocalizedSelect>
+          </label>
           <LocalizedInput type="date" value={date} onChange={(e) => setDate(e.target.value)} style={{
           width: 168,
           fontSize: 14
@@ -8065,7 +8085,7 @@ function WorkPlanScreen({
       }}>
           ⏰ <BiText value={b('始業時刻')} /> <BiText value={(settings || DEFAULT_SETTINGS).startTime} />　/　<BiText value={b('休憩')} /> <BiText value={((settings || DEFAULT_SETTINGS).breaks || []).map((x) => `${x.label} ${x.from}-${x.to}`).join('　')} />
         </div>
-        {date===todayKey()&&pendingChangeoverNotices(planWorkerId?Object.fromEntries(Object.entries(orders).filter(([k,o])=>o.workerId===planWorkerId||o.assignedWorkerId===planWorkerId)):orders,proc.id,date,settings,changeoverNow).map(n=><div key={n.key}><strong>{n.workerName}</strong><ChangeoverNotice notice={n}/></div>)}
+        {date===todayKey()&&pendingChangeoverNotices(selectedPlanWorkerId?Object.fromEntries(Object.entries(orders).filter(([,o])=>workPlanWorkerId(o)===selectedPlanWorkerId)):orders,proc.id,date,settings,changeoverNow).map(n=><div key={n.key}><strong>{n.workerName}</strong><ChangeoverNotice notice={n}/></div>)}
         <div className="responsive-grid plan-summary" style={{
         display: 'grid',
         gridTemplateColumns: 'repeat(auto-fit,minmax(150px,1fr))',
@@ -8126,7 +8146,7 @@ function WorkPlanScreen({
             }}>
                   <BiText value={nextRow.kind === 'task' ? `${nextRow.durMin} ${t('分')}` : `${nextRow.individualPlan?.freeText?'':dv(master[nextRow.hinban] || {}, 'name', lang) || nextRow.hinbanName || ''}　/　${nextRow.individualPlan && !nextRow.individualPlan.hasQuantity ? '—' : nextRow.targetBoxes+' '+t('箱')}`} />
                 </div>
-                {nextRow.individualPlan&&<strong>{nextRow.assignedWorkerName}</strong>}
+                <strong>{workers[workPlanWorkerId(nextRow)]?.name||nextRow.assignedWorkerName||nextRow.workerName}</strong>
                 <div style={{
               fontSize: 13,
               color: NAVY,
@@ -8247,7 +8267,7 @@ function WorkPlanScreen({
                   }}>
                         <BiText value={isTask ? '（製品なし）' : individual?.freeText?'':[(master[o.hinban] || {}).partNo || o.partNo, dv(master[o.hinban] || {}, 'name', lang) || o.hinbanName].filter(Boolean).join('　') || '—'} />
                       </div>
-                      {individual&&<strong>{o.assignedWorkerName}</strong>}
+                      <strong>{workers[workPlanWorkerId(o)]?.name||o.assignedWorkerName||o.workerName}</strong>
                       {individual&&!isNext&&<PlanBreakTarget target={plannedBreakTarget(o,settings,now)} compact/>}
                     </td>
                     <td style={td}><span className="plan-mobile-label"><BiText value={b('数量')} /></span><BiText value={isTask || individual&&!individual.hasQuantity ? '—' : `${o.targetBoxes} ${t('箱')}`} /></td>
@@ -9345,7 +9365,8 @@ function WorkSheetScreen({
   const individual=order.individualPlan;
   const noticeNow=useNow();
   const [workerId,setWorkerId]=useState(worker?.id || order.assignedWorkerId || '');
-  const useWorker=workers?.[individual?order.assignedWorkerId:workerId];
+  const fixedWorkerId=order.assignedWorkerId;
+  const useWorker=workers?.[fixedWorkerId||workerId];
   const sheetChangeover=pendingChangeoverNotices(orders,proc.id,order.date,settings,noticeNow,useWorker?.id,order.id)[0];
   const canStart=!!(useWorker?.name?.trim() && qrReady && (isTask || ack));
   async function start(){
@@ -9430,7 +9451,7 @@ function WorkSheetScreen({
         overflowY: 'auto'
       }}>
           <div style={{padding:12,background:'#F2F6FD',borderRadius:10}}>
-            {individual?<strong><BiText value="担当者"/>　{useWorker?.name||order.assignedWorkerName}</strong>:<WorkOrderWorkerPicker workers={workers} value={useWorker?workerId:''} onChange={setWorkerId} disabled={starting}/>}
+            {fixedWorkerId||individual?<strong><BiText value="担当者"/>　{useWorker?.name||order.assignedWorkerName}</strong>:<WorkOrderWorkerPicker workers={workers} value={useWorker?workerId:''} onChange={setWorkerId} disabled={starting}/>}
           </div>
           {!useWorker&&<p role="status" style={{color:'#9a3412',margin:0}}><BiText value={WORKER_REQUIRED}/></p>}
           {!isTask&&<>
@@ -10007,7 +10028,7 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
       {showChangeover&&<ChangeoverNotice notice={changeoverNotice}/>}
       {!workerMissing&&<DailyChangeoverLoss seconds={dailyChangeoverLoss(orders,proc.id,log.date,log.workerId,settings,now)}/>}
       <div className="workrun-worker-row">
-        {!individual&&<button type="button" disabled={busy||noteBusy||qrGate.busy||qrGate.flash||qrBlocked||!workerChoices.length||!['running','paused'].includes(log.status)}
+        {!individual&&!log.assignedWorkerId&&<button type="button" disabled={busy||noteBusy||qrGate.busy||qrGate.flash||qrBlocked||!workerChoices.length||!['running','paused'].includes(log.status)}
           onClick={()=>{setNextWorkerId('');setWorkerError('');setWorkerChange(log);}}
           className="workrun-worker-change">
           <span aria-hidden="true">👤 ⇄</span><BiText value={workerMissing ? "担当者を登録" : "担当者を変更"}/>
@@ -12334,7 +12355,7 @@ function App() {
     screen = log ? <WorkRunScreen key={log.id} proc={view.proc} workers={workers} log={log} master={master} orders={orders} settings={procSettings[view.proc.id]} user={user} onExit={() => setView({
       name: 'work',
       proc: view.proc,
-      planWorkerId: log.individualPlan?(log.assignedWorkerId||log.workerId):undefined,
+      planWorkerId: workPlanWorkerId(log),
       planDate: log.date
     })} onInfo={(h) => setView({
       name: 'info',
@@ -12344,7 +12365,7 @@ function App() {
     })} onDone={() => setView({
       name: 'work',
       proc: view.proc,
-      planWorkerId: log.individualPlan?(log.assignedWorkerId||log.workerId):undefined,
+      planWorkerId: workPlanWorkerId(log),
       planDate: log.date
     })} /> : <LoadingScreen />;
   } else if (view.name === 'workhist') screen = <WorkHistory proc={view.proc} logs={storedOrders} user={user} onAdminAction={adminGuard} adminUnlocked={adminOpen} onBack={() => setView({
