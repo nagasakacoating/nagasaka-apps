@@ -1,8 +1,143 @@
 rules_version = '2';
 service cloud.firestore {
   match /databases/{database}/documents {
-    match /{document=**} {
-      allow read, write: if request.auth != null;
+// personal-60023: existing signed-in access preserved outside QR protections.
+// QR-dependent count/start protection activates only after runtime.enabled=true.
+// Integration fragment: merge inside match /databases/{database}/documents.
+// This is NOT a complete replacement for the project's existing rules.
+function qrReserved(c) {
+  return c in ['kanbanPrivate', 'kanbanSettings', 'kanbanUnlocks'];
+}
+function qrReady() {
+  let p = /databases/$(database)/documents/kanbanSettings/runtime;
+  return exists(p) && get(p).data.enabled == true && get(p).data.protocol == 1;
+}
+function qrProtected(d) { return d.get('qrMode', '') == 'kanban-v1'; }
+function qrLocked(d) { return d.get('qrBlocked', false) == true; }
+function qrMasterGuarded(hinban) {
+  let p = /databases/$(database)/documents/outlineMaster/$(hinban);
+  let m = exists(p) ? get(p).data : {};
+  let k = m.get('kanbans', []);
+  let explicit = (k.size()>0 && k[0].keys().hasAny(['qrCheck'])) || (k.size()>1 && k[1].keys().hasAny(['qrCheck'])) || (k.size()>2 && k[2].keys().hasAny(['qrCheck'])) || (k.size()>3 && k[3].keys().hasAny(['qrCheck']));
+  return (!explicit && m.get('kanbanQr', '') != '')
+    || (k.size() > 0 && k[0].get('qrCheck', {}).get('enabled', false))
+    || (k.size() > 1 && k[1].get('qrCheck', {}).get('enabled', false))
+    || (k.size() > 2 && k[2].get('qrCheck', {}).get('enabled', false))
+    || (k.size() > 3 && k[3].get('qrCheck', {}).get('enabled', false));
+}
+function qrCountGuarded(d) {
+  return qrProtected(d) || (qrReady() && d.get('kind', '') != 'task' && d.get('hinban', '') is string
+    && d.get('hinban', '').size() > 0 && qrMasterGuarded(d.hinban));
+}
+function qrTicketValid(ticketId, orderId, lockId) {
+  let p = /databases/$(database)/documents/kanbanUnlocks/$(ticketId);
+  let t = getAfter(p).data;
+  return !exists(p) && t.orderId == orderId && t.lockId == lockId
+    && t.uid == request.auth.uid && t.createdAt == request.time
+    && t.tokenHash == get(/databases/$(database)/documents/kanbanPrivate/managerKey).data.tokenHash;
+}
+function qrUnlock(orderId, a, b) {
+  return qrReady() && qrLocked(a) && !qrLocked(b)
+    && b.diff(a).affectedKeys().hasOnly(['qrBlocked', 'qrUnlockTicketId', 'qrUnlockOf', 'qrUnlockedAt'])
+    && b.qrUnlockOf == a.qrLockId && b.qrUnlockedAt == request.time
+    && b.qrUnlockTicketId is string
+    && qrTicketValid(b.qrUnlockTicketId, orderId, a.qrLockId);
+}
+function qrMakeLock(a, b) {
+  return !qrLocked(a) && qrLocked(b) && a.status != 'done'
+    && qrProtected(b) && b.qrLockId is string && b.qrLockId.size() >= 12
+    && b.qrBlockedAt == request.time && b.qrBlockCode is string && b.qrBlockCode.size() <= 160
+    && b.diff(a).affectedKeys().hasOnly(['qrMode', 'qrBlocked', 'qrLockId', 'qrBlockedAt', 'qrBlockCode']);
+}
+function qrCount(a, b) {
+  let delta = b.get('doneBoxes', 0) - a.get('doneBoxes', 0);
+  let keys = b.diff(a).affectedKeys();
+  let countFields = ['qrMode', 'kosu', 'doneBoxes', 'qrLastCheck', 'qrCountEvents', 'qrUsedBoxKeys', 'qrLastCountAt', 'qrCooldownMs'];
+  let elapsed = a.get('qrLastCountAt', request.time) + duration.value(a.get('qrCooldownMs', 0), 'ms') <= request.time;
+  return qrReady() && !qrLocked(a) && !qrLocked(b) && a.status == 'running' && qrProtected(b)
+    && keys.hasOnly(countFields) && (!qrProtected(a) || b.kosu == a.kosu) && b.hinban == a.hinban && b.procId == a.procId
+    && ((delta == 1 && b.doneBoxes is int && b.kosu is number && b.kosu > 0
+      && (b.get('targetBoxes', 0) <= 0 || b.doneBoxes <= b.targetBoxes)
+      && elapsed && b.qrLastCountAt == request.time && b.qrCooldownMs is int
+      && b.qrCooldownMs >= b.kosu * 18000 && b.qrCooldownMs < b.kosu * 18000 + 1
+      && b.qrLastCheck.doneAfter == b.doneBoxes && b.qrCountEvents is list
+      && b.qrCountEvents.size() == a.get('qrCountEvents', []).size() + 1)
+    || (delta == -1 && b.doneBoxes >= 0
+      && !keys.hasAny(['qrLastCountAt', 'qrCooldownMs'])
+      && b.qrCountEvents.size() == a.get('qrCountEvents', []).size() - 1));
+}
+function qrStart(a, b) {
+  return qrReady() && !qrLocked(a) && !qrLocked(b) && a.status == 'pending' && b.status == 'running'
+    && qrProtected(b) && b.hinban == a.hinban && b.procId == a.procId
+    && b.qrStartCheck is map && b.qrStartCheck.code is string && b.qrStartCheck.code.size() > 0
+    && b.diff(a).affectedKeys().hasOnly(['qrMode', 'qrStartCheck', 'status', 'startAt', 'kosu', 'capacity', 'workerId', 'workerName']);
+}
+function qrOrdinary(a, b) {
+  let keys = b.diff(a).affectedKeys();
+  return !qrLocked(a) && !qrLocked(b)
+    && !keys.hasAny(['qrMode', 'qrBlocked', 'qrLockId', 'qrBlockedAt', 'qrBlockCode', 'qrUnlockTicketId', 'qrUnlockOf', 'qrUnlockedAt', 'qrLastCountAt', 'qrCooldownMs', 'qrLastCheck', 'qrCountEvents', 'qrUsedBoxKeys', 'qrStartCheck'])
+    && (!qrProtected(a) || !keys.hasAny(['hinban', 'procId', 'kosu']))
+    && (!keys.hasAny(['doneBoxes']) || !qrCountGuarded(a))
+    && (!(a.get('status', '') == 'pending' && b.get('status', '') == 'running') || !qrCountGuarded(a));
+}
+function qrWorkOrderUpdate(orderId) {
+  let a = resource.data;
+  let b = request.resource.data;
+  let keys = b.diff(a).affectedKeys();
+  return request.auth != null && (qrLocked(a) ? qrUnlock(orderId, a, b)
+    : qrLocked(b) ? qrMakeLock(a, b)
+    : keys.hasAny(['qrLastCountAt', 'qrCooldownMs', 'qrLastCheck', 'qrCountEvents', 'qrUsedBoxKeys']) ? qrCount(a, b)
+    : keys.hasAny(['qrStartCheck']) ? qrStart(a, b)
+            : (
+            (a.get('status', '') == 'pending'
+              && b.get('status', '') == 'running'
+              && a.get('kind', '') != 'task'
+              && qrProtected(b)
+              && keys.hasOnly(['qrMode', 'status', 'startAt', 'kosu',
+                               'capacity', 'workerId', 'workerName',
+                               'lossAccountingVersion', 'restReviewPending'])
+              && (!keys.hasAny(['lossAccountingVersion']) || b.lossAccountingVersion == 2)
+              && (!keys.hasAny(['restReviewPending']) || b.restReviewPending == true)
+              && qrReady())
+            || qrOrdinary(a, b)
+          ));
+}
+function qrWorkOrderCreate() {
+  return !request.resource.data.keys().hasAny(['qrMode', 'qrBlocked', 'qrLockId', 'qrBlockedAt', 'qrBlockCode', 'qrUnlockTicketId', 'qrUnlockOf', 'qrUnlockedAt', 'qrLastCountAt', 'qrCooldownMs', 'qrLastCheck', 'qrCountEvents', 'qrUsedBoxKeys', 'qrStartCheck']);
+}
+function qrWorkOrderDelete() { return !qrLocked(resource.data); }
+match /kanbanPrivate/{doc} { allow read, write: if false; }
+match /kanbanSettings/{doc} {
+  allow read: if request.auth != null;
+  allow write: if false;
+}
+match /kanbanUnlocks/{ticketId} {
+  allow read, update, delete: if false;
+  allow create: if request.auth != null && qrReady()
+    && request.resource.data.keys().hasOnly(['orderId', 'lockId', 'tokenHash', 'createdAt', 'uid'])
+    && request.resource.data.orderId is string && request.resource.data.lockId is string
+    && request.resource.data.tokenHash is string && request.resource.data.uid == request.auth.uid
+    && request.resource.data.createdAt == request.time
+    && request.resource.data.tokenHash == get(/databases/$(database)/documents/kanbanPrivate/managerKey).data.tokenHash
+    && qrLocked(get(/databases/$(database)/documents/workOrders/$(request.resource.data.orderId)).data)
+    && get(/databases/$(database)/documents/workOrders/$(request.resource.data.orderId)).data.qrLockId == request.resource.data.lockId
+    && !qrLocked(getAfter(/databases/$(database)/documents/workOrders/$(request.resource.data.orderId)).data)
+    && getAfter(/databases/$(database)/documents/workOrders/$(request.resource.data.orderId)).data.qrUnlockTicketId == ticketId;
+}
+
+    match /workOrders/{orderId} {
+      allow read: if request.auth != null;
+      allow create: if request.auth != null && qrWorkOrderCreate();
+      allow update: if qrWorkOrderUpdate(orderId);
+      allow delete: if request.auth != null && qrWorkOrderDelete();
+      // Preserve pre-existing signed-in access to any existing subcollections.
+      match /{subcollection}/{nested=**} {
+        allow read, write: if request.auth != null;
+      }
+    }
+    match /{collection}/{document=**} {
+      allow read, write: if request.auth != null
+        && collection != 'workOrders' && !qrReserved(collection);
     }
   }
 }
