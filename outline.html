@@ -5002,6 +5002,186 @@ function MasterAdmin({
     </div>;
 }
 
+/* ── 管理者から作業者への連絡（作業実績とは別の文書） ── */
+let workerMessageWrites=0;
+const MESSAGE_LANGUAGES={ja:'日本語',id:'Bahasa Indonesia','pt-BR':'Português (Brasil)',vi:'Tiếng Việt'};
+const MESSAGE_UI={
+  title:['管理者からのコメント','Pesan dari pengelola','Mensagem do responsável','Lời nhắn từ quản lý'],
+  unread:['未確認','Belum dikonfirmasi','Não confirmado','Chưa xác nhận'],
+  read:['確認済み','Sudah dikonfirmasi','Confirmado','Đã xác nhận'],
+  acknowledge:['確認しました','Sudah saya baca','Li e confirmei','Tôi đã đọc và xác nhận'],
+  saving:['保存中…','Menyimpan…','Salvando…','Đang lưu…'],
+  failed:['コメントを読み込めません。接続を確認してください。','Pesan tidak dapat dimuat. Periksa koneksi.','Não foi possível carregar as mensagens. Verifique a conexão.','Không tải được lời nhắn. Hãy kiểm tra kết nối.'],
+  retry:['再読み込み','Muat ulang','Recarregar','Tải lại'],
+  offline:['通信確認中：確認ボタンは接続後に押せます。','Memeriksa koneksi: konfirmasi setelah terhubung.','Verificando conexão: confirme após conectar.','Đang kiểm tra kết nối: hãy xác nhận sau khi kết nối.'],
+  saveFailed:['確認を保存できませんでした。再度押してください。','Konfirmasi gagal disimpan. Coba lagi.','Não foi possível salvar a confirmação. Tente novamente.','Không lưu được xác nhận. Hãy thử lại.'],
+  select:['コメントを見るには、担当者を選択してください。','Pilih nama Anda untuk melihat pesan.','Selecione seu nome para ver as mensagens.','Chọn tên của bạn để xem lời nhắn.'],
+  original:['日本語の原文（翻訳未登録）','Teks asli bahasa Jepang (terjemahan belum tersedia)','Original em japonês (tradução indisponível)','Bản gốc tiếng Nhật (chưa có bản dịch)'],
+  comments:['コメント・確認状況','Pesan dan konfirmasi','Mensagens e confirmações','Lời nhắn và xác nhận']
+};
+function messageText(lang,key){return MESSAGE_UI[key]?.[Object.keys(MESSAGE_LANGUAGES).indexOf(lang)]||MESSAGE_UI[key]?.[0]||key;}
+function messageMillis(value){return typeof value?.toMillis==='function'?value.toMillis():Number(value)||0;}
+function messageTime(value){const ms=messageMillis(value);return ms?new Date(ms).toLocaleString('ja-JP',{timeZone:'Asia/Tokyo',hour12:false}):'—';}
+function sameWorkerMessageBodies(a,b){return Object.keys(MESSAGE_LANGUAGES).every(lang=>(a?.[lang]||'')===(b?.[lang]||''));}
+function workerMessageRows(rows,workerId,includeArchived=false){
+  return rows.filter(m=>m.workerId===workerId&&(includeArchived||!m.archived))
+    .sort((a,b)=>messageMillis(b.sentAt||b.createdAt)-messageMillis(a.sentAt||a.createdAt)||b.id.localeCompare(a.id));
+}
+async function sendWorkerMessage(ref,workerId,bodies,user){
+  const text=String(bodies.ja||'').trim();
+  if(!workerId||!text||text.length>2000)throw new Error('担当者とコメントを入力してください（2000文字まで）。');
+  const translations=Object.fromEntries(Object.keys(MESSAGE_LANGUAGES).map(lang=>[lang,String(bodies[lang]||'').trim()]));
+  if(Object.values(translations).some(v=>v.length>2000))throw new Error('各言語のコメントは2000文字までです。');
+  workerMessageWrites++;
+  try{return await db.runTransaction(async tx=>{
+    const worker=await tx.get(db.collection('workers').doc(workerId));
+    const existing=await tx.get(ref);
+    if(!worker.exists||!worker.data().name?.trim())throw new Error('担当者が登録されていません。');
+    if(existing.exists){
+      const saved=existing.data();
+      if(saved.workerId!==workerId||!sameWorkerMessageBodies(saved.bodies,translations))throw new Error('送信内容が変わりました。画面を開き直してください。');
+      return; // Retry of the same send must not create a second message.
+    }
+    tx.set(ref,{workerId,workerName:worker.data().name,bodies:translations,createdAt:Date.now(),
+      sentAt:firebase.firestore.FieldValue.serverTimestamp(),sentBy:user?.uid||'',archived:false,acknowledgedAt:null,acknowledgedWorkerId:null});
+  });}finally{workerMessageWrites--;}
+}
+async function acknowledgeWorkerMessage(message,workerId,user){
+  if(!workerId||message.workerId!==workerId)throw new Error('担当者が一致しません。');
+  workerMessageWrites++;
+  try{return await db.runTransaction(async tx=>{
+    const ref=db.collection('workerMessages').doc(message.id);
+    const snapshot=await tx.get(ref);
+    if(!snapshot.exists)throw new Error('コメントがありません。');
+    const current=snapshot.data();
+    if(current.workerId!==workerId||current.archived||!sameWorkerMessageBodies(current.bodies,message.bodies))throw new Error('コメントが変更されました。表示を確認してください。');
+    if(current.acknowledgedAt)return; // Preserve the first confirmation across devices.
+    const worker=await tx.get(db.collection('workers').doc(workerId));
+    if(!worker.exists)throw new Error('担当者が登録されていません。');
+    tx.update(ref,{acknowledgedAt:firebase.firestore.FieldValue.serverTimestamp(),acknowledgedWorkerId:workerId,
+      acknowledgedWorkerName:worker.data().name,acknowledgedBy:user?.uid||''});
+  });}finally{workerMessageWrites--;}
+}
+async function archiveWorkerMessage(message){
+  workerMessageWrites++;
+  try{await db.collection('workerMessages').doc(message.id).update({archived:true,archivedAt:firebase.firestore.FieldValue.serverTimestamp()});}
+  finally{workerMessageWrites--;}
+}
+function useWorkerMessages(workerId,includeArchived=false){
+  const [state,setState]=useState({workerId:'',rows:[],connected:false,error:false});
+  const [retry,setRetry]=useState(0);
+  useEffect(()=>{
+    let active=true;
+    setState({workerId,rows:[],connected:false,error:false});
+    if(!workerId)return;
+    const unsubscribe=db.collection('workerMessages').where('workerId','==',workerId).onSnapshot({includeMetadataChanges:true},snapshot=>{
+      const rows=[];snapshot.forEach(doc=>rows.push({...doc.data(),id:doc.id}));
+      if(active)setState({workerId,rows,connected:!snapshot.metadata.fromCache&&!snapshot.metadata.hasPendingWrites,error:false});
+    },()=>{if(active)setState({workerId,rows:[],connected:false,error:true});});
+    return()=>{active=false;unsubscribe();};
+  },[workerId,retry]);
+  const current=state.workerId===workerId?state:{rows:[],connected:false,error:false};
+  return {...current,rows:workerMessageRows(current.rows,workerId,includeArchived),retry:()=>setRetry(n=>n+1)};
+}
+function WorkerMessageCard({message,lang}){
+  const body=message.bodies?.[lang]||message.bodies?.ja||'';
+  return <><div style={{fontSize:14,color:'#475569'}}>{messageTime(message.sentAt||message.createdAt)}</div>
+    {lang!=='ja'&&!message.bodies?.[lang]&&<strong style={{fontSize:14}}>{messageText(lang,'original')}</strong>}
+    <div style={{fontSize:20,fontWeight:700,lineHeight:1.5,whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{body}</div></>;
+}
+function WorkerMessageInbox({workerId,workerName,user}){
+  const {lang}=useLang();
+  const messages=useWorkerMessages(workerId);
+  const [saving,setSaving]=useState('');
+  const [error,setError]=useState('');
+  useEffect(()=>{setError('');setSaving('');},[workerId]);
+  const unread=messages.rows.filter(m=>!m.acknowledgedAt),read=messages.rows.filter(m=>m.acknowledgedAt);
+  async function confirm(message){
+    if(saving||!messages.connected)return;
+    setSaving(message.id);setError('');
+    try{await acknowledgeWorkerMessage(message,workerId,user);}
+    catch(e){setError(messageText(lang,'saveFailed'));}
+    finally{setSaving('');}
+  }
+  const box={flexShrink:0,margin:'8px 16px',padding:'10px 14px',borderRadius:10,border:'3px solid #c2410c',background:'#fff2bf',color:'#713300'};
+  if(!workerId)return <div style={{...box,borderWidth:1,fontWeight:700}}>{messageText(lang,'select')}</div>;
+  if(!messages.rows.length&&!messages.error&&messages.connected)return null;
+  return <section aria-label={messageText(lang,'title')} aria-live="polite" style={{...box,borderColor:unread.length?'#c2410c':'#94a3b8',background:unread.length?'#fff2bf':'#f1f5f9',maxHeight:'32vh',overflowY:'auto'}}>
+    <div style={{fontSize:20,fontWeight:900}}>✉ {messageText(lang,'title')}　{workerName} {unread.length>0&&<span>【{messageText(lang,'unread')} {unread.length}】</span>}</div>
+    {messages.error?<div role="alert">{messageText(lang,'failed')} <button onClick={messages.retry}>{messageText(lang,'retry')}</button></div>:!messages.connected&&<div role="status">{messageText(lang,'offline')}</div>}
+    {unread.map(m=><article key={m.id} style={{padding:'12px 0',borderTop:'1px solid #d6b872'}}>
+      <WorkerMessageCard message={m} lang={lang}/>
+      <button type="button" disabled={!!saving||!messages.connected} onClick={()=>confirm(m)} style={{marginTop:10,minHeight:48,padding:'8px 18px',background:'#9a3412',color:'#fff',borderRadius:8,fontSize:18,fontWeight:800}}>
+        {saving===m.id?messageText(lang,'saving'):messageText(lang,'acknowledge')}　({workerName})
+      </button>
+    </article>)}
+    {error&&<div role="alert">{error}</div>}
+    {read.length>0&&<details><summary style={{minHeight:36,fontWeight:700}}>{messageText(lang,'read')} {read.length}</summary>{read.map(m=><article key={m.id} style={{padding:'10px 0'}}><WorkerMessageCard message={m} lang={lang}/><div>✓ {messageText(lang,'read')}　{messageTime(m.acknowledgedAt)}</div></article>)}</details>}
+  </section>;
+}
+function WorkerMessageAdmin({workers,user,onBack,canManage}){
+  const [workerId,setWorkerId]=useState('');
+  const [bodies,setBodies]=useState({ja:'',id:'','pt-BR':'',vi:''});
+  const [busy,setBusy]=useState(false),[status,setStatus]=useState(''),[error,setError]=useState('');
+  const draftRef=useRef(null),access=useRef(canManage);access.current=canManage;
+  const messages=useWorkerMessages(workerId,true);
+  const list=Object.values(workers||{}).sort((a,b)=>(a.order||0)-(b.order||0));
+  function edit(language,text){draftRef.current=null;setStatus('');setError('');setBodies(v=>language==='ja'?{ja:text,id:'','pt-BR':'',vi:''}:{...v,[language]:text});}
+  async function translate(language){
+    if(busy||!access.current||!bodies.ja.trim())return;
+    setBusy(true);setError('');setStatus('翻訳中… 初回は時間がかかります。');
+    try{
+      let translated='';
+      if(language==='id')translated=await translateText(bodies.ja.trim());
+      else{const failed=await translateProductJobs([{lang:language,ja:bodies.ja.trim(),apply:value=>{translated=value;}}],()=>{},loadOutlineTranslator);if(failed)throw new Error('翻訳に失敗しました。再試行するか、翻訳欄に直接入力してください。');}
+      if(!translated||translated.length>2000)throw new Error('翻訳結果を確認してください（2000文字まで）。');
+      draftRef.current=null;setBodies(v=>({...v,[language]:translated}));setStatus('翻訳しました。内容を確認してから送信してください。');
+    }catch(e){setStatus('');setError(e.message);}finally{setBusy(false);}
+  }
+  async function send(){
+    if(busy||!access.current||!workerId||!bodies.ja.trim())return;
+    setBusy(true);setError('');setStatus('');
+    try{
+      if(!draftRef.current)draftRef.current=db.collection('workerMessages').doc();
+      await sendWorkerMessage(draftRef.current,workerId,bodies,user);
+      draftRef.current=null;setBodies({ja:'',id:'','pt-BR':'',vi:''});setStatus('送信しました。本人が確認ボタンを押すと、確認日時が表示されます。');
+    }catch(e){setError('送信できませんでした：'+e.message);}finally{setBusy(false);}
+  }
+  async function archive(message){
+    if(busy||!access.current||!await showBiDialog('confirm','このコメントの表示を終了しますか？確認記録は残ります。'))return;
+    if(!access.current)return;
+    setBusy(true);setError('');try{await archiveWorkerMessage(message);}catch(e){setError(e.message);}finally{setBusy(false);}
+  }
+  return <div className="app-screen" style={{height:'100dvh',display:'flex',flexDirection:'column',background:'#f1f5f9'}}>
+    <TopBar title="✉ 作業者へのコメント・確認状況" user={user} onBack={onBack}/>
+    <main style={{flex:1,minHeight:0,overflowY:'auto',padding:20}}><div style={{maxWidth:900,margin:'0 auto',display:'grid',gap:16}}>
+      <label style={{fontSize:18,fontWeight:800}}>送信先の担当者 <select aria-label="送信先の担当者" value={workerId} disabled={busy} onChange={e=>{setWorkerId(e.target.value);draftRef.current=null;setStatus('');setError('');}} style={{minHeight:48,fontSize:18}}><option value="">選択してください</option>{list.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}</select></label>
+      <section style={{padding:18,background:'#fff',borderRadius:12}}>
+        <h2 style={{marginTop:0,fontSize:22}}>コメントを送る</h2>
+        <p>選択した本人の計画表・作業画面に表示します。画面を開いただけでは確認済みになりません。</p>
+        <p>外国語で表示する場合は、翻訳欄に入力または翻訳ボタンを押してください。日本語を変更すると翻訳欄をクリアします。</p>
+        {Object.entries(MESSAGE_LANGUAGES).map(([language,label])=><label key={language} style={{display:'block',margin:'12px 0',fontWeight:700}}>{label}{language==='ja'?'（必須）':'（任意）'}
+          {language!=='ja'&&<button type="button" disabled={busy||!canManage||!bodies.ja.trim()} onClick={()=>translate(language)} style={{marginLeft:12,minHeight:40,padding:'6px 14px',borderRadius:6,background:'#dbeafe',color:NAVY}}>日本語から翻訳</button>}
+          <textarea aria-label={label+'のコメント'} maxLength={2000} rows={language==='ja'?3:2} value={bodies[language]} disabled={busy||!canManage} onChange={e=>edit(language,e.target.value)} style={{display:'block',width:'100%',fontSize:18,marginTop:6}}/>
+        </label>)}
+        <p>送信後に内容を変える場合は、表示を終了して新しいコメントを送信してください。新しいコメントは改めて未確認になります。</p>
+        <button type="button" disabled={busy||!canManage||!workerId||!bodies.ja.trim()} onClick={send} style={{minHeight:52,padding:'8px 24px',borderRadius:8,background:NAVY,color:'#fff',fontSize:20,fontWeight:800}}>{busy?'処理中…':`${workers[workerId]?.name||'担当者'}に送信`}</button>
+        {status&&<p role="status">{status}</p>}{error&&<p role="alert" style={{color:'#b91c1c'}}>{error}</p>}
+      </section>
+      {workerId&&<section style={{background:'#fff',padding:18,borderRadius:12}}><h2 style={{fontSize:22}}>{workers[workerId]?.name}の送信履歴・確認状況</h2>
+        {messages.error?<p role="alert">読み込めません。<button onClick={messages.retry}>再読み込み</button></p>:!messages.connected&&<p role="status">通信確認中：最新の確認状況は未確認です。</p>}
+        {messages.connected&&!messages.rows.length&&<p>送信したコメントはありません。</p>}
+        {messages.rows.map(m=><article key={m.id} style={{border:'2px solid '+(m.acknowledgedAt?'#15803d':'#c2410c'),padding:14,borderRadius:10,margin:'12px 0'}}>
+          <strong style={{fontSize:20,color:m.acknowledgedAt?'#166534':'#9a3412'}}>{m.acknowledgedAt?'✓ 確認済み':'未確認'}{!messages.connected?'（保存データ）':''}　{m.archived?'【表示終了】':''}</strong>
+          <WorkerMessageCard message={m} lang="ja"/>
+          <p>確認日時：{messageTime(m.acknowledgedAt)}{m.acknowledgedAt&&` ／ ${m.acknowledgedWorkerName||m.workerName}`}</p>
+          {!m.archived&&<button disabled={busy||!canManage} onClick={()=>archive(m)} style={{minHeight:44,padding:'8px 16px',borderRadius:6,background:'#e2e8f0'}}>表示を終了する（記録を残す）</button>}
+        </article>)}
+      </section>}
+    </div></main>
+  </div>;
+}
+
 /* ── 担当者管理 ── */
 function WorkersPanel({
   workers,
@@ -7921,6 +8101,7 @@ function WorkPlanScreen({
   onQR,
   onSearch,
   onMaster,
+  onMessages,
   onLogout
 }) {
   const {
@@ -8060,6 +8241,7 @@ function WorkPlanScreen({
       textOverflow: 'ellipsis',
       whiteSpace: 'normal'
     }}>🏭 <BiText value={proc.ja} />{selectedPlanWorkerId&&<>　｜ 👤 {workers[selectedPlanWorkerId]?.name||''}</>}</div>} />
+      <WorkerMessageInbox key={selectedPlanWorkerId} workerId={selectedPlanWorkerId} workerName={workers[selectedPlanWorkerId]?.name} user={user}/>
       <div style={{
       flex: 1,
       overflowY: 'auto',
@@ -8400,7 +8582,7 @@ function WorkPlanScreen({
       flexWrap: 'wrap',
       justifyContent: 'flex-end'
     }}>
-          <BiText value={[...(QR_ENABLED ? [['▦ ' + t('QR照合'), onQR]] : []), ['🔍 ' + t('製品検索'), onSearch], ['📅 ' + t('スケジュール編集'), onPlanner], ['📋 ' + t('履歴'), onHistory], ['📊 ' + t('評価'), onAnalytics], ['⚙ ' + t('マスター'), onMaster], ['⇥ ' + t('ログアウト'), onLogout]].map(([lb, fn]) => <button key={lb} onClick={fn} style={{
+          <BiText value={[...(QR_ENABLED ? [['▦ ' + t('QR照合'), onQR]] : []), ['🔍 ' + t('製品検索'), onSearch], ['📅 ' + t('スケジュール編集'), onPlanner], ['📋 ' + t('履歴'), onHistory], ['📊 ' + t('評価'), onAnalytics], ['✉ ' + messageText(lang,'comments'), onMessages], ['⚙ ' + t('マスター'), onMaster], ['⇥ ' + t('ログアウト'), onLogout]].map(([lb, fn]) => <button key={lb} onClick={fn} style={{
         minHeight: 44,
         padding: '0 14px',
         borderRadius: 8,
@@ -9453,6 +9635,7 @@ function WorkSheetScreen({
           <div style={{padding:12,background:'#F2F6FD',borderRadius:10}}>
             {fixedWorkerId||individual?<strong><BiText value="担当者"/>　{useWorker?.name||order.assignedWorkerName}</strong>:<WorkOrderWorkerPicker workers={workers} value={useWorker?workerId:''} onChange={setWorkerId} disabled={starting}/>}
           </div>
+          <WorkerMessageInbox key={useWorker?.id||''} workerId={useWorker?.id} workerName={useWorker?.name} user={user}/>
           {!useWorker&&<p role="status" style={{color:'#9a3412',margin:0}}><BiText value={WORKER_REQUIRED}/></p>}
           {!isTask&&<>
           {individual?<IndividualInstructionNotice order={order} now={new Date(noticeNow)} settings={settings}/>:<div style={{
@@ -10017,6 +10200,7 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
       textOverflow: 'ellipsis',
       whiteSpace: 'normal'
     }}>👤 <BiText value={log.workerName || t('担当者なし')} />　｜ <BiText value={proc.ja} /></div>} />
+      <WorkerMessageInbox key={log.workerId||''} workerId={log.workerId} workerName={log.workerName} user={user}/>
       {showRestPreview&&<div role="dialog" aria-modal="true" aria-label={restText(lang,"休憩をしましたか？")} style={{position:'fixed',inset:0,zIndex:9999,background:'rgba(0,0,0,.65)',display:'flex',alignItems:'center',justifyContent:'center',padding:16}}>
         <div style={{background:'#fff',color:'#172033',borderRadius:16,padding:24,width:'min(540px,95vw)',textAlign:'center'}}>
           <h2>{restText(lang,"休憩をしましたか？")}</h2><p>{restText(lang,"休憩記録の確認")}</p>
@@ -12178,7 +12362,7 @@ function App() {
     const activity=()=>{lastActivity=Date.now();activityCount++;};
     const safeView=()=>{
       const {view,adminRequest,scanHome}=updateContext.current;
-      if(adminRequest||scanHome||biDialog||outlineChangeoverSaving||restWrites.current||workInThisTab.current.size)return false;
+      if(adminRequest||scanHome||biDialog||outlineChangeoverSaving||workerMessageWrites||restWrites.current||workInThisTab.current.size)return false;
       return view.name==='proc'||(view.name==='work'&&outlinePlanUpdateSafe);
     };
     const allowed=manual=>{
@@ -12253,7 +12437,7 @@ function App() {
       if(typeof entry?.ja==='string')masterTranslations.set(entry.ja,{...masterTranslations.get(entry.ja),...entry.translations});
     }
   }
-  const singleLanguage = hasProcessLanguages(view.proc?.id) && !['master','planner','analytics','location'].includes(view.name);
+  const singleLanguage = hasProcessLanguages(view.proc?.id) && !['master','planner','analytics','location','messages'].includes(view.name);
   const screenLang = singleLanguage && Object.hasOwn(PROCESS_LANGUAGES, processLang) ? processLang : lang;
   const viewedTranslations=useViewedProductTranslations(singleLanguage?master[displayProduct]:null,view.proc?.id,screenLang);
   const automaticTranslations=useAutomaticProcessTranslations(master,view.proc?.id,screenLang,!!user&&singleLanguage);
@@ -12315,12 +12499,12 @@ function App() {
   })} />;else if(view.name==='location') screen=<LocationEditScreen key={view.hinban} hinban={view.hinban} m={master[view.hinban]||{}} user={user} onBack={()=>setView(view.backTo)}/>;else if (view.name === 'master') screen = <MasterAdmin master={master} proc={view.proc} workers={workers} user={user} onBack={() => setView({
     name: 'work',
     proc: view.proc
-  })} />;else if (view.name === 'work') screen = <WorkPlanScreen planWorkerId={view.planWorkerId} planDate={view.planDate} proc={view.proc} master={master} workers={workers} orders={orders} settings={procSettings[view.proc.id]} user={user} onBack={() => setView({
+  })} />;else if(view.name==='messages') screen=<WorkerMessageAdmin workers={workers} user={user} canManage={adminOpen} onBack={()=>setView(view.backTo||{name:'work',proc:view.proc})}/>;else if (view.name === 'work') screen = <WorkPlanScreen planWorkerId={view.planWorkerId} planDate={view.planDate} proc={view.proc} master={master} workers={workers} orders={orders} settings={procSettings[view.proc.id]} user={user} onBack={() => setView({
     name: 'proc'
   })} onQR={() => setScanHome(true)} onSearch={() => setView({
     name: 'search',
     proc: view.proc
-  })} onMaster={() => adminGuard(() => setView({name:'master',proc:view.proc}))} onLogout={() => auth.signOut()} onOpenSheet={(o,w) => setView({
+  })} onMessages={() => adminGuard(() => setView({name:'messages',proc:view.proc,backTo:{...view}}))} onMaster={() => adminGuard(() => setView({name:'master',proc:view.proc}))} onLogout={() => auth.signOut()} onOpenSheet={(o,w) => setView({
     name:'worksheet',
     proc:view.proc,
     orderId:o.id,
@@ -12376,7 +12560,7 @@ function App() {
     proc: view.proc
   })} />;
   // screen は差し替えず、編集中の品番・タブ・入力・スクロール位置を保持する。
-  const adminLocked=['master','planner','analytics','location'].includes(view.name)&&!adminOpen;
+  const adminLocked=['master','planner','analytics','location','messages'].includes(view.name)&&!adminOpen;
   const adminPrompt=<>
       {['proc','planner','work'].includes(view.name)&&<div title={OUTLINE_BUILD} style={{fontSize:11,color:'#64748b',padding:'4px 10px',textAlign:'right'}}>Ver. {OUTLINE_BUILD.slice(0,12)} ／ {updateStatus}</div>}
       {adminRequest==='ready'&&<AdminPinDialog mode={adminMode} onConfirm={confirmAdmin} onCancel={()=>{setAdminRequest(null);adminNextRef.current=null;}} busy={adminBusy} error={adminError}/>}
