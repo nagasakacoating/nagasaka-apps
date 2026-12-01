@@ -559,6 +559,8 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .evaluation-event{display:grid;grid-template-columns:65px 150px 100px minmax(0,1fr);gap:10px;border-bottom:1px solid #d3deed;padding:10px 0;font-size:14px}.evaluation-bottom-total{margin-top:22px}.evaluation-detail-section>button{margin:4px 8px 4px 0}
 @media(max-width:700px){.evaluation-main{padding:10px}.evaluation-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.evaluation-event{grid-template-columns:60px minmax(0,1fr)}.evaluation-event>div{grid-column:1/-1}.evaluation-toolbar label{max-width:100%}.evaluation-summary,.evaluation-detail-section{padding:10px}.evaluation-metrics strong{font-size:22px}}
 
+.period-chart-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}.period-chart-card{min-width:0;border:1px solid #ccd8e8;border-radius:10px;padding:14px;margin:10px 0;background:#fff}.period-chart-card h4{margin:0 0 12px;font-size:18px;color:#12306b}.period-chart-card h4 span{display:block;font-size:16px;margin-top:6px}.period-chart-card p{font-size:14px;color:#475569;line-height:1.6}.period-chart-rows{max-height:460px;overflow:auto}.period-chart-row{display:grid;grid-template-columns:minmax(90px,22%) minmax(0,1fr);gap:10px;border-top:1px solid #e2e8f0;padding:10px 0}.period-chart-label{font-size:14px;overflow-wrap:anywhere}.period-chart-series{display:grid;grid-template-columns:50px minmax(30px,1fr) 85px;gap:8px;align-items:center;margin:4px 0;font-size:14px}.period-chart-series strong{text-align:right;font-size:16px}.period-chart-track{height:20px;background:#edf2f8;position:relative;border-radius:4px;overflow:hidden}.period-chart-track i{position:absolute;top:0;bottom:0;border-left:2px dashed #475569;z-index:1}.period-chart-bar{height:100%;border-radius:4px}.period-chart-row small{font-size:14px}.period-evaluation-charts h3 small{font-size:14px;font-weight:500}@media(max-width:800px){.period-chart-grid{grid-template-columns:minmax(0,1fr)}}
+
 /* Give product details, translated targets and the start action their own space. */
 .plan-next-card{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(180px,300px);gap:14px 18px!important}
 .plan-next-card>div:first-child{min-width:0;overflow-wrap:anywhere}
@@ -11156,6 +11158,135 @@ async function correctInferredRest(orderId,key,answer,reason,user){
     tx.update(ref,{restConfirmations:records.map(r=>r.key===key?correctedInferredRest(r,answer,reason,user.uid,Date.now()):r)});
   });
 }
+/* Period charts use independently calculable plans; missing plans do not suppress valid ones. */
+function evaluationChartPlans(prepared,scope,worker,master={}){
+  const plans=[];let excluded=0;
+  for(const entry of prepared){
+    const order=entry.order;
+    let std=0,active=0,valid=0,relevant=false;
+    for(const segment of entry.segments){
+      if(worker&&segment.key!==worker)continue;
+      const row=segment.row;
+      const kosu=Number(row.kosu)||Number(order.kosu)||Number(master[order.hinban]?.sheets?.[order.procId]?.kosu)||0;
+      const saved=Number(row.stdMin);
+      const standard=saved>0?saved:order.kind==='task'?(!order.workerChanges?.length?Number(order.durMin)||0:0):kosu*((Number(row.doneBoxes)||0)+(Number(row.fraction)||0)/(Number(order.capacity)||1));
+      const recovered=Object.assign(Object.create(segment),{std:standard,knownStandard:standard>0||kosu>0});
+      const metric=evaluationMetric([{order,shiftStart:entry.shiftStart,segments:[recovered]}],scope,segment.key);
+      if(!metric.count)continue;
+      relevant=true;
+      if(metric.missing||metric.unregistered||!recovered.knownStandard||!(metric.eligibleActive>0)||!Number.isFinite(metric.eligibleStd))continue;
+      std+=metric.eligibleStd;active+=metric.eligibleActive;valid++;
+    }
+    if(valid&&active>0)plans.push({id:order.id,date:order.date,product:order.hinban||order.taskName||'',name:worker?entry.segments.find(s=>s.key===worker)?.name:order.workerName||order.assignedWorkerName||'',std,active,rate:evaluationNumber(std/active*100)});
+    else if(relevant)excluded++;
+  }
+  plans.sort((a,b)=>a.date.localeCompare(b.date)||a.product.localeCompare(b.product));
+  const std=plans.reduce((sum,p)=>sum+p.std,0),active=plans.reduce((sum,p)=>sum+p.active,0);
+  return {plans,excluded,std,active,rate:active>0?evaluationNumber(std/active*100):null};
+}
+function evaluationUnionMinutes(windows,scope){
+  const groups=new Map();
+  for(const w of windows){
+    const from=Math.max(scope.from,w.from),to=Math.min(scope.to,w.to);
+    if(!(to>from))continue;
+    const key=w.workerId||w.key||'unknown';
+    if(!groups.has(key))groups.set(key,[]);
+    groups.get(key).push({from,to});
+  }
+  let ms=0;
+  for(const rows of groups.values()){
+    rows.sort((a,b)=>a.from-b.from);let end=-Infinity;
+    for(const row of rows){ms+=Math.max(0,row.to-Math.max(end,row.from));end=Math.max(end,row.to);}
+  }
+  return ms/60000;
+}
+function evaluationPauseChart(review,scope,kind){
+  const planned=review.planned.filter(p=>p.kind===kind&&p.from<scope.to&&p.to>scope.from);
+  const actual=review.actual.filter(p=>p.kind===kind&&p.answer===true&&p.from<scope.to&&p.to>scope.from);
+  const plan=evaluationUnionMinutes(planned,scope),minutes=evaluationUnionMinutes(actual,scope);
+  // An absent record is unknown, never a zero-minute break that earns a higher rate.
+  const evidence=new Map();
+  for(const a of review.actual){
+    if(a.kind!==kind||a.answer===null||a.from>=scope.to||a.to<=scope.from)continue;
+    for(let day=evaluationMidnight(evaluationDay(a.from));day<a.to;day+=86400000){
+      const key=a.workerId+'|'+evaluationDay(day);
+      if(!evidence.has(key))evidence.set(key,[]);
+      evidence.get(key).push(a);
+    }
+  }
+  const complete=planned.length>0&&planned.every(p=>(evidence.get(p.workerId+'|'+evaluationDay(p.from))||[]).some(a=>a.from<p.to&&a.to>p.from));
+  return {planned:plan,actual:minutes,recorded:actual.length>0,rate:complete&&minutes>0?evaluationNumber(plan/minutes*100):null};
+}
+function evaluationChartStops(prepared,scope,worker){
+  const windows=[];
+  for(const entry of prepared)for(const segment of entry.segments){
+    if(worker&&segment.key!==worker)continue;
+    for(const p of entry.order.pauses||[]){
+      if(recordedPauseCategory(p)!=='other')continue;
+      const from=Math.max(segment.from,Number(p.from),entry.shiftStart||0),to=Math.min(segment.to,Number(p.to||segment.to));
+      if(to>from)windows.push({workerId:segment.key,from,to});
+    }
+  }
+  return evaluationUnionMinutes(windows,scope);
+}
+const PERIOD_CHART_TEXT={
+  '期間のグラフ':['Grafik periode','Gráficos do período','Biểu đồ trong kỳ'],
+  '計画ごとの達成率':['Capaian per rencana','Taxa por plano','Tỷ lệ theo kế hoạch'],
+  '算出可能な計画のみ':['Hanya rencana yang dapat dihitung','Somente planos calculáveis','Chỉ các kế hoạch tính được'],
+  '算出できる記録がありません。':['Tidak ada catatan yang dapat dihitung.','Não há registros calculáveis.','Không có bản ghi có thể tính được.'],
+  '予定達成率':['Capaian terhadap jadwal','Taxa em relação ao previsto','Tỷ lệ so với dự kiến'],
+  '予定÷実績×100。長い場合は100％未満、短い場合は100％超。未記録は判定しません。':['Rencana ÷ aktual × 100. Lebih lama: di bawah 100%; lebih singkat: di atas 100%. Tanpa catatan tidak dinilai.','Previsto ÷ realizado × 100. Mais longo: abaixo de 100%; mais curto: acima de 100%. Sem registro, não há avaliação.','Dự kiến ÷ thực tế × 100. Dài hơn: dưới 100%; ngắn hơn: trên 100%. Không đánh giá khi thiếu bản ghi.'],
+  '達成率は各計画を個別に算出します。保存値が不足する場合は工数・出来高・開始終了記録で補い、算出できない計画は除外します。':['Capaian dihitung per rencana. Data yang kurang dilengkapi dari waktu standar, hasil dan catatan mulai/selesai. Rencana yang tidak dapat dihitung dikecualikan.','A taxa é calculada por plano. Dados ausentes são obtidos do tempo padrão, produção e horários de início/fim. Planos sem dados suficientes são excluídos.','Tính tỷ lệ cho từng kế hoạch. Bổ sung dữ liệu thiếu từ định mức, sản lượng và giờ bắt đầu/kết thúc; loại kế hoạch không đủ dữ liệu.'],
+  '次の計画':['Rencana berikutnya','Próximos planos','Các kế hoạch tiếp theo'],
+  '前の計画':['Rencana sebelumnya','Planos anteriores','Các kế hoạch trước'],
+  '品番切替ロス':['Waktu hilang saat ganti produk','Perda na troca de produto','Tổn thất đổi mã sản phẩm']
+};
+function periodChartText(key,lang){const index=['id','pt-BR','vi'].indexOf(lang);return index<0?key:PERIOD_CHART_TEXT[key]?.[index]||evaluationText(key,lang);}
+function PeriodEvaluationCharts({prepared,rows,planRates,settingsByProc,scope,worker,procId,all,changeoverRows,now}){
+  const {lang,t}=useLang();
+  const [page,setPage]=useState(0);
+  const text=key=>periodChartText(key,lang);
+  const model=React.useMemo(()=>{
+    const interval={...scope,to:Math.min(scope.to,now)};
+    const plans=planRates,days=new Map(),review={planned:[],actual:[]};
+    for(const row of rows){if(!days.has(row.date))days.set(row.date,[]);days.get(row.date).push(row);}
+    for(const dayRows of days.values()){
+      const dayReview=workTimeReview(dayRows,settingsByProc,interval,worker,procId,all);
+      review.planned.push(...dayReview.planned);review.actual.push(...dayReview.actual);
+    }
+    const periods=evaluationChildren(scope);
+    const buckets=(periods.length?periods:[scope]).filter(b=>b.from<now).map(b=>{
+      const end={...b,to:Math.min(b.to,now)};
+      const hasWork=prepared.some(e=>e.segments.some(s=>(!worker||s.key===worker)&&s.from<end.to&&s.to>end.from));
+      const changes=changeoverRows.filter(g=>(!worker||g.key===worker)&&g.from<end.to&&g.to>end.from);
+      const rest=evaluationPauseChart(review,end,'break'),support=evaluationPauseChart(review,end,'support');
+      return {...b,hasWork,loss:changes.length?changes.reduce((sum,g)=>sum+adminChangeoverScopeSeconds(g,end),0)/60:null,rest,support,other:hasWork?evaluationChartStops(prepared,end,worker):null};
+    });
+    return {plans,buckets,rest:evaluationPauseChart(review,interval,'break'),support:evaluationPauseChart(review,interval,'support')};
+  },[prepared,rows,planRates,settingsByProc,scope.from,scope.to,scope.kind,worker,procId,all,changeoverRows,now]);
+  useEffect(()=>setPage(0),[scope.from,scope.to,worker,procId,all]);
+  const currentPage=Math.min(page,Math.max(0,Math.ceil(model.plans.plans.length/30)-1));
+  function bars(data,series,percent=false){
+    const available=data.filter(d=>series.some(s=>d[s.key]!==null&&Number.isFinite(d[s.key])));
+    if(!available.length)return <p>{text('算出できる記録がありません。')}</p>;
+    const max=Math.max(percent?120:1,...available.flatMap(d=>series.map(s=>d[s.key]||0)));
+    return <div className="period-chart-rows">{available.map((d,i)=><div key={d.id||i} className="period-chart-row"><div className="period-chart-label">{d.label}</div><div>{series.map(s=>d[s.key]===null||!Number.isFinite(d[s.key])?null:<div key={s.key} className="period-chart-series"><span>{s.label}</span><div className="period-chart-track">{percent&&<i style={{left:(100/max*100)+'%'}}/>}<div className="period-chart-bar" style={{width:Math.min(100,Math.max(0,d[s.key]/max*100))+'%',background:s.color}}/></div><strong>{evaluationNumber(d[s.key])}{percent?'%':' '+t('分')}</strong></div>)}{!percent&&d.rate!==undefined&&<small>{text('予定達成率')}：{d.rate===null?'—':d.rate+'%'}</small>}</div></div>)}</div>;
+  }
+  function pauseCard(kind,label){const total=model[kind],data=model.buckets.map(b=>({label:b.label,planned:b[kind].planned||null,actual:b[kind].recorded?b[kind].actual:null,rate:b[kind].rate}));return <article className="period-chart-card"><h4>{text(label)} <span>{evaluationNumber(total.actual)} {t('分')} ／ {text('予定達成率')} {total.rate===null?'—':total.rate+'%'}</span></h4>{bars(data,[{key:'planned',label:t('予定'),color:'#94a3b8'},{key:'actual',label:t('実績'),color:kind==='rest'?'#ca8a04':'#2563eb'}])}<p>{text('予定÷実績×100。長い場合は100％未満、短い場合は100％超。未記録は判定しません。')}</p></article>;}
+  return <section className="evaluation-summary period-evaluation-charts" aria-label={text('期間のグラフ')}>
+    <h3>{text('期間のグラフ')} <small>{scope.label}</small></h3>
+    <article className="period-chart-card"><h4>{text('計画ごとの達成率')} <span>{model.plans.rate===null?'—':model.plans.rate+'%'} ／ {text('算出可能な計画のみ')} {model.plans.plans.length}</span></h4>
+      <p>{text('達成率は各計画を個別に算出します。保存値が不足する場合は工数・出来高・開始終了記録で補い、算出できない計画は除外します。')}</p>
+      {bars(model.plans.plans.slice(currentPage*30,currentPage*30+30).map(p=>({...p,label:p.date+' '+p.product+' '+p.name})),[{key:'rate',label:t('達成率'),color:'#16803c'}],true)}
+      {model.plans.plans.length>30&&<div><button disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>{text('前の計画')}</button> {currentPage+1} / {Math.ceil(model.plans.plans.length/30)} <button disabled={(currentPage+1)*30>=model.plans.plans.length} onClick={()=>setPage(currentPage+1)}>{text('次の計画')}</button></div>}
+    </article>
+    <div className="period-chart-grid"><article className="period-chart-card"><h4>{text('品番切替ロス')}</h4>{bars(model.buckets.map(b=>({label:b.label,actual:b.loss})),[{key:'actual',label:t('実績'),color:'#dc2626'}])}</article>
+      {pauseCard('rest','休憩')}{pauseCard('support','ライン応援')}
+      <article className="period-chart-card"><h4>{text('その他停止')}</h4>{bars(model.buckets.map(b=>({label:b.label,actual:b.other})),[{key:'actual',label:t('実績'),color:'#7c3aed'}])}</article>
+    </div>
+  </section>;
+}
+
 function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdminAction,adminUnlocked}) {
   const {lang,b,t}=useLang(),report=useReportStart();
   const today=evaluationDay(Date.now());
@@ -11193,6 +11324,7 @@ function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdmin
   const workerOptions=[...new Map([...Object.values(workers||{}).map(w=>[w.id,w.name]),...prepared.flatMap(e=>e.segments).map(s=>[s.key,s.name])]).entries()].filter(([key])=>key);
   const root={...range,from:Math.max(range.from,evaluationMidnight(start))};
   const scope=path.at(-1)||root,total=evaluationMetric(prepared,root,worker),metric=evaluationMetric(prepared,scope,worker);
+  const chartRates=React.useMemo(()=>evaluationChartPlans(prepared,scope,worker,master),[prepared,scope.from,scope.to,worker,master]);
   const gapRows=React.useMemo(()=>{const groups=new Map();for(const e of prepared)for(const seg of e.segments){if(!seg.key||!(seg.from>0&&seg.to>seg.from))continue;const k=seg.key+'|'+e.order.date;const arr=groups.get(k)||[];arr.push({...seg,procId:e.order.procId,product:e.order.hinban||e.order.taskName});groups.set(k,arr);}const out=[];for(const arr of groups.values()){arr.sort((a,b)=>a.from-b.from);let prev=null;for(const cur of arr){if(prev&&cur.from>prev.to&&prev.procId===cur.procId){const from=prev.to,to=cur.from;out.push({key:cur.key,name:cur.name,from,to,previous:prev.product,next:cur.product,base:Math.min(5,(to-from)/60000),excess:Math.max(0,(to-from)/60000-5)});}if(!prev||cur.to>prev.to)prev=cur;}}return out;},[prepared]);
   const visibleGaps=gapRows.filter(g=>(!worker||g.key===worker)&&g.from<scope.to&&g.to>scope.from);
   const gapExcess=visibleGaps.reduce((sum,g)=>sum+Math.max(0,Math.min(g.to,scope.to)-Math.max(g.from+300000,scope.from))/60000,0);
@@ -11232,12 +11364,12 @@ function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdmin
   const text=(key,values)=><EvaluationText text={key} values={values}/>;
   const auto=m=><EvaluationText {...evaluationComment(m)}/>;
   const [timeDetail,setTimeDetail]=useState('');
-  function summary(m,title,adjust=false){const interval=title==='期間合計'?root:scope;const loss=lossFor(interval),overall=overallFor(m,loss);const p={rest:0,support:0,other:0};for(const entry of prepared){for(const seg of entry.segments){if(worker&&seg.key!==worker)continue;const a=Math.max(interval.from,seg.from,entry.shiftStart||0),b=Math.min(interval.to,seg.to);if(b<=a)continue;const v=actualPauseTotals(entry.order,a,b);for(const k of Object.keys(p))p[k]+=v[k];}}return <section className="evaluation-summary">
+  function summary(m,title,adjust=false){const interval=title==='期間合計'?root:scope;const loss=lossFor(interval),overall=overallFor(m,loss),rated={...m,rate:(interval===scope?chartRates:evaluationChartPlans(prepared,interval,worker,master)).rate};const p={rest:0,support:0,other:0};for(const entry of prepared){for(const seg of entry.segments){if(worker&&seg.key!==worker)continue;const a=Math.max(interval.from,seg.from,entry.shiftStart||0),b=Math.min(interval.to,seg.to);if(b<=a)continue;const v=actualPauseTotals(entry.order,a,b);for(const k of Object.keys(p))p[k]+=v[k];}}return <section className="evaluation-summary">
     <h3>{text(title)}</h3>{prepared.some(e=>e.segments.some(seg=>(!worker||seg.key===worker)&&seg.from<interval.to&&seg.to>interval.from)&&(e.order.evaluationPendingRest||[]).some(p=>p.from<interval.to&&p.to>interval.from))&&<p role="status">{restText(lang,"休憩確認待ち：評価は暫定値です。")}</p>}<div className="evaluation-metrics">
-      {[[text('達成率'),rateText(m)],[restText(lang,'総合達成率（ロス込み）'),overall===null?'—':overall+'%'],['品番切替ロス',evaluationNumber(loss.changeover/60)+' '+t('分')],[restText(lang,'切り替え後の待ちロス'),evaluationNumber(loss.other/60)+' '+t('分')],[text('完了箱数'),m.boxes],[text('標準'),m.missing?'—':evaluationNumber(m.std)+' '+t('分')],[text('実働'),evaluationNumber(m.active)+' '+t('分')],
+      {[[text('達成率'),rateText(rated)],[restText(lang,'総合達成率（ロス込み）'),overall===null?'—':overall+'%'],['品番切替ロス',evaluationNumber(loss.changeover/60)+' '+t('分')],[restText(lang,'切り替え後の待ちロス'),evaluationNumber(loss.other/60)+' '+t('分')],[text('完了箱数'),m.boxes],[text('標準'),m.missing?'—':evaluationNumber(m.std)+' '+t('分')],[text('実働'),evaluationNumber(m.active)+' '+t('分')],
         [text('休憩'),evaluationNumber(restDetails(interval).reduce((sum,d)=>sum+d.min,0))+' '+t('分')],[restText(lang,'確認済み休憩（作業中・切替中を含む）'),evaluationNumber(confirmedRestMinutes(interval))+' '+t('分')],[text('ライン応援'),evaluationNumber(p.support)+' '+t('分')],[text('その他停止'),evaluationNumber(p.other)+' '+t('分')],[text('先行・遅れ'),m.missing?'—':(m.diff+(adjust?m.adjust:0)>=0?'+':'')+evaluationNumber(m.diff+(adjust?m.adjust:0))+' '+t('分')],[text('不良数'),m.defects??'—'],[text('異常'),m.anomalies]]
-        .map(([label,value],i)=><div key={i}><span>{label}</span><strong style={i===0?{color:color(m)}:undefined}>{value}</strong></div>)}
-    </div><div className="evaluation-auto"><strong>{text('アプリの自動評価')}</strong><p>{auto(m)}</p>
+        .map(([label,value],i)=><div key={i}><span>{label}</span><strong style={i===0?{color:color(rated)}:undefined}>{value}</strong></div>)}
+    </div><div className="evaluation-auto"><strong>{text('アプリの自動評価')}</strong><p>{rated.rate!==null&&m.rate===null?<>{periodChartText('算出可能な計画のみ',lang)}：{rated.rate}%</>:auto(m)}</p>
       {title!=='期間合計'&&trend&&<p><EvaluationText {...trend}/></p>}
       {m.anomalies>0&&<p>{text('この範囲の異常報告は{count}件です。内容は下の記録で確認できます。',{count:m.anomalies})}</p>}
     </div></section>;}
@@ -11264,7 +11396,7 @@ function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdmin
     {error&&<p role="alert">{error}</p>}{rows===null&&!error?<p><BiText value="読込中…"/></p>:rows!==null&&<>
       <div className="evaluation-breadcrumb"><button onClick={reset}>{range.label} {text('集計全体に戻る')}</button>{path.map((part,i)=><button key={i} onClick={()=>setPath(path.slice(0,i+1))}>{part.label}</button>)}</div>
       {path.length>0&&<button onClick={reset}>{text('合計の評価に戻る')}</button>}
-      {orders.some(o=>o.evaluationProvisional)&&<p role="status">{restText(lang,"作業中の評価を含みます（暫定値・15秒ごとに更新）。時間指定作業の評価は終了後に確定します。")}</p>}{summary(metric,path.length?'この範囲の評価':'期間合計',!path.length)}<section className="evaluation-summary"><h3>{restText(lang,"休憩確認記録")}</h3>{confirmedRestRows.filter(r=>(!worker||r.workerId===worker)&&r.from<scope.to&&r.to>scope.from).map(r=><div key={r.key}>{evaluationDay(r.from)} {workers?.[r.workerId]?.name||r.workerId} {fmtHM(r.from)} ～ {fmtHM(r.to)}：{restText(lang,r.answer===null?'判断材料不足':r.answer?'はい':'いいえ')}　<strong>{r.source==='inferred'?(r.correctedAt?restText(lang,"管理者修正"):restText(lang,"自動推定")):restText(lang,"本人回答")}</strong>{r.source==='inferred'&&<><span>（{r.confidence==='low'?restText(lang,"判断材料不足"):restText(lang,"推定")}）</span><button disabled={restEditBusy} onClick={()=>onAdminAction(()=>{setRestEdit({...r,reason:''});setRestEditError('');})}>{restText(lang,"修正")}</button>{r.correctionHistory?.length>0&&<details><summary>{restText(lang,"修正履歴")}</summary>{r.correctionHistory.map((h,i)=><div key={i}>{fmtHM(h.at)} {restText(lang,h.previousAnswer===null?"判断材料不足":h.previousAnswer?"休憩あり":"休憩なし")} → {h.answer?restText(lang,"休憩あり"):restText(lang,"休憩なし")}：{h.reason}</div>)}</details>}</>}</div>)}{restEdit&&adminUnlocked&&<div style={{padding:12,border:'1px solid #94a3b8',borderRadius:8}}><h4>{restText(lang,"休憩記録の修正")}</h4><select value={String(restEdit.answer)} onChange={e=>setRestEdit({...restEdit,answer:e.target.value==='true'})}><option value="null" disabled>{restText(lang,"判断材料不足")}</option><option value="true">{restText(lang,"休憩あり")}</option><option value="false">{restText(lang,"休憩なし")}</option></select><textarea placeholder={restText(lang,"修正理由（必須）")} value={restEdit.reason} onChange={e=>setRestEdit({...restEdit,reason:e.target.value})}/><button disabled={restEditBusy||!restEdit.reason.trim()} onClick={saveRestEdit}>{restText(lang,"保存")}</button><button disabled={restEditBusy} onClick={()=>setRestEdit(null)}>{restText(lang,"取消")}</button>{restEditError&&<p role="alert">{restText(lang,REST_CONFIRMATION_I18N[restEditError]?restEditError:'修正の保存に失敗しました。')}</p>}</div>}<p>{restText(lang,"確認済み休憩は内訳表示です。休憩合計に重複加算しません。")}</p></section><section className="evaluation-summary"><h3>品番切替の計算上の超過（次品番開始済み）</h3><div style={{background:'#fee2e2',padding:12,borderRadius:8,color:'#b91c1c'}}><strong style={{fontSize:25}}>{Math.floor(changeoverTotal/60)} 分 {pad2(changeoverTotal%60)} 秒</strong><p>予定箱数到達から次品番開始までの計算上の超過時間です。除外した時間と根拠は詳細に表示します。実際の休憩・応援が未記録の場合は、確認と訂正が必要です。</p></div><details><summary>切替ロス詳細（{scopedChangeovers.length}件）</summary><div style={{overflowX:'auto'}}><table className="evaluation-table"><thead><tr>{['日付','担当者','工程','前品番','次品番','箱数到達','次開始','対象間隔（分）','除外した休憩・応援（分）','標準切替（分）','計算上の超過（分）','除外の根拠'].map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>{scopedChangeovers.map((g,i)=><tr key={i}><td>{g.date}</td><td>{workers?.[g.key]?.name||g.key}</td><td>{g.prev.procName||g.procId}</td><td>{g.previous}</td><td>{g.next}</td><td>{evaluationClock(g.from,true)}</td><td>{evaluationClock(g.to,true)}</td><td>{evaluationNumber(g.intervalSeconds/60)}</td><td>{evaluationNumber(g.excludedSeconds/60)}</td><td>{evaluationNumber(g.standardSeconds/60)}</td><td>{evaluationNumber(g.scopeSeconds/60)}</td><td>{g.prev.lossAccountingVersion===2?'保存された休憩・応援記録':'登録済みの休憩・応援予定'}</td></tr>)}</tbody></table></div></details></section><section className="evaluation-summary"><h3>製品間の空白時間・切り替え確認</h3><div style={{background:'#fff1e2',padding:12,borderRadius:8}}><strong>基準5分を超えた未確認時間：{evaluationNumber(gapExcess)} 分</strong><p>製品間の休憩・応援・材料待ちが未記録の場合も含まれます。確認前は確定ロスや個人評価に加算しません。</p></div><details><summary>製品間の詳細（{visibleGaps.length}件）</summary><div style={{overflowX:'auto'}}><table className="evaluation-table"><thead><tr>{['日付','担当者','前製品','次製品','終了','開始','空白（分）','基準超過（分）'].map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>{visibleGaps.slice().sort((a,b)=>a.from-b.from).map((g,i)=><tr key={i}><td>{evaluationDay(g.from)}</td><td>{g.name}</td><td>{g.previous}</td><td>{g.next}</td><td>{evaluationClock(g.from,true)}</td><td>{evaluationClock(g.to,true)}</td><td>{evaluationNumber((g.to-g.from)/60000)}</td><td style={{color:g.excess>0?'#b91c1c':'#166534'}}>{evaluationNumber(g.excess)}</td></tr>)}</tbody></table></div></details></section>
+      {orders.some(o=>o.evaluationProvisional)&&<p role="status">{restText(lang,"作業中の評価を含みます（暫定値・15秒ごとに更新）。時間指定作業の評価は終了後に確定します。")}</p>}{summary(metric,path.length?'この範囲の評価':'期間合計',!path.length)}<PeriodEvaluationCharts prepared={prepared} rows={rows||[]} planRates={chartRates} settingsByProc={settingsByProc} scope={scope} worker={worker} procId={proc.id} all={all} changeoverRows={changeoverRows} now={evaluationNow}/><section className="evaluation-summary"><h3>{restText(lang,"休憩確認記録")}</h3>{confirmedRestRows.filter(r=>(!worker||r.workerId===worker)&&r.from<scope.to&&r.to>scope.from).map(r=><div key={r.key}>{evaluationDay(r.from)} {workers?.[r.workerId]?.name||r.workerId} {fmtHM(r.from)} ～ {fmtHM(r.to)}：{restText(lang,r.answer===null?'判断材料不足':r.answer?'はい':'いいえ')}　<strong>{r.source==='inferred'?(r.correctedAt?restText(lang,"管理者修正"):restText(lang,"自動推定")):restText(lang,"本人回答")}</strong>{r.source==='inferred'&&<><span>（{r.confidence==='low'?restText(lang,"判断材料不足"):restText(lang,"推定")}）</span><button disabled={restEditBusy} onClick={()=>onAdminAction(()=>{setRestEdit({...r,reason:''});setRestEditError('');})}>{restText(lang,"修正")}</button>{r.correctionHistory?.length>0&&<details><summary>{restText(lang,"修正履歴")}</summary>{r.correctionHistory.map((h,i)=><div key={i}>{fmtHM(h.at)} {restText(lang,h.previousAnswer===null?"判断材料不足":h.previousAnswer?"休憩あり":"休憩なし")} → {h.answer?restText(lang,"休憩あり"):restText(lang,"休憩なし")}：{h.reason}</div>)}</details>}</>}</div>)}{restEdit&&adminUnlocked&&<div style={{padding:12,border:'1px solid #94a3b8',borderRadius:8}}><h4>{restText(lang,"休憩記録の修正")}</h4><select value={String(restEdit.answer)} onChange={e=>setRestEdit({...restEdit,answer:e.target.value==='true'})}><option value="null" disabled>{restText(lang,"判断材料不足")}</option><option value="true">{restText(lang,"休憩あり")}</option><option value="false">{restText(lang,"休憩なし")}</option></select><textarea placeholder={restText(lang,"修正理由（必須）")} value={restEdit.reason} onChange={e=>setRestEdit({...restEdit,reason:e.target.value})}/><button disabled={restEditBusy||!restEdit.reason.trim()} onClick={saveRestEdit}>{restText(lang,"保存")}</button><button disabled={restEditBusy} onClick={()=>setRestEdit(null)}>{restText(lang,"取消")}</button>{restEditError&&<p role="alert">{restText(lang,REST_CONFIRMATION_I18N[restEditError]?restEditError:'修正の保存に失敗しました。')}</p>}</div>}<p>{restText(lang,"確認済み休憩は内訳表示です。休憩合計に重複加算しません。")}</p></section><section className="evaluation-summary"><h3>品番切替の計算上の超過（次品番開始済み）</h3><div style={{background:'#fee2e2',padding:12,borderRadius:8,color:'#b91c1c'}}><strong style={{fontSize:25}}>{Math.floor(changeoverTotal/60)} 分 {pad2(changeoverTotal%60)} 秒</strong><p>予定箱数到達から次品番開始までの計算上の超過時間です。除外した時間と根拠は詳細に表示します。実際の休憩・応援が未記録の場合は、確認と訂正が必要です。</p></div><details><summary>切替ロス詳細（{scopedChangeovers.length}件）</summary><div style={{overflowX:'auto'}}><table className="evaluation-table"><thead><tr>{['日付','担当者','工程','前品番','次品番','箱数到達','次開始','対象間隔（分）','除外した休憩・応援（分）','標準切替（分）','計算上の超過（分）','除外の根拠'].map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>{scopedChangeovers.map((g,i)=><tr key={i}><td>{g.date}</td><td>{workers?.[g.key]?.name||g.key}</td><td>{g.prev.procName||g.procId}</td><td>{g.previous}</td><td>{g.next}</td><td>{evaluationClock(g.from,true)}</td><td>{evaluationClock(g.to,true)}</td><td>{evaluationNumber(g.intervalSeconds/60)}</td><td>{evaluationNumber(g.excludedSeconds/60)}</td><td>{evaluationNumber(g.standardSeconds/60)}</td><td>{evaluationNumber(g.scopeSeconds/60)}</td><td>{g.prev.lossAccountingVersion===2?'保存された休憩・応援記録':'登録済みの休憩・応援予定'}</td></tr>)}</tbody></table></div></details></section><section className="evaluation-summary"><h3>製品間の空白時間・切り替え確認</h3><div style={{background:'#fff1e2',padding:12,borderRadius:8}}><strong>基準5分を超えた未確認時間：{evaluationNumber(gapExcess)} 分</strong><p>製品間の休憩・応援・材料待ちが未記録の場合も含まれます。確認前は確定ロスや個人評価に加算しません。</p></div><details><summary>製品間の詳細（{visibleGaps.length}件）</summary><div style={{overflowX:'auto'}}><table className="evaluation-table"><thead><tr>{['日付','担当者','前製品','次製品','終了','開始','空白（分）','基準超過（分）'].map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>{visibleGaps.slice().sort((a,b)=>a.from-b.from).map((g,i)=><tr key={i}><td>{evaluationDay(g.from)}</td><td>{g.name}</td><td>{g.previous}</td><td>{g.next}</td><td>{evaluationClock(g.from,true)}</td><td>{evaluationClock(g.to,true)}</td><td>{evaluationNumber((g.to-g.from)/60000)}</td><td style={{color:g.excess>0?'#b91c1c':'#166534'}}>{evaluationNumber(g.excess)}</td></tr>)}</tbody></table></div></details></section>
       <WorkTimeReview rows={rows} settingsByProc={settingsByProc} scope={scope} worker={worker} procId={proc.id} all={all} workers={workers}/>
       <section className="evaluation-detail-section"><h3>作業時間の内訳・詳細</h3><p><BiText value="完了から再開までの時間は、その他停止の合計から除外しています。操作履歴で確認できます。"/></p><div style={{display:'grid',gridTemplateColumns:'repeat(2,minmax(0,1fr))',gap:10}}>{[['active','実働時間','#e5f5e9','#166534'],['rest','休憩時間','#fff1c2','#805500'],['support','ライン応援時間','#e1edff','#174ea6'],['other','その他停止時間','#fce8e8','#a32626']].map(([key,label,bg,fg])=>{let sum=key==='active'?metric.active:0;const details=[];for(const entry of prepared){for(const seg of entry.segments){if(worker&&seg.key!==worker)continue;const a=Math.max(scope.from,seg.from,entry.shiftStart||0),b=Math.min(scope.to,seg.to);if(b<=a)continue;if(key==='active'){details.push({name:seg.name,product:entry.order.hinban||entry.order.taskName,from:a,to:b,min:evaluationActiveMs(entry.order,a,b)/60000});continue;}for(const p of entry.order.pauses||[]){const k=recordedPauseCategory(p);if(k!==key)continue;const from=Math.max(a,Number(p.from)),to=Math.min(b,Number(p.to||entry.order.endAt||Date.now()));if(!(to>from))continue;const min=(to-from)/60000;sum+=min;details.push({name:seg.name,product:entry.order.hinban||entry.order.taskName,from,to,min});}}}if(key==='rest'){details.splice(0,details.length,...restDetails(scope));sum=details.reduce((n,d)=>n+d.min,0);}return <React.Fragment key={key}><button type="button" aria-expanded={timeDetail===key} onClick={()=>setTimeDetail(timeDetail===key?'':key)} style={{background:bg,color:fg,border:'1px solid '+fg,borderRadius:10,padding:12,textAlign:'left'}}><strong>{label}</strong><div style={{fontSize:25,fontWeight:700}}>{evaluationNumber(sum)} 分</div><div>詳細を見る {timeDetail===key?'▲':'▼'}</div></button>{timeDetail===key&&<div style={{gridColumn:'1 / -1',overflowX:'auto',padding:8}}><strong>{label}の記録</strong><table className="evaluation-table"><thead><tr>{['日付','担当者','呼称','開始','終了','実績（分）'].map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>{details.sort((a,b)=>a.from-b.from).map((d,i)=><tr key={i}><td>{evaluationDay(d.from)}</td><td>{d.name}</td><td>{restText(lang,d.product)}</td><td>{evaluationClock(d.from,true)}</td><td>{evaluationClock(d.to,true)}</td><td>{evaluationNumber(d.min)}</td></tr>)}</tbody></table>{!details.length&&<p>該当する記録はありません。</p>}{key==='active'&&<small>開始・終了は集計対象区間、実績は停止時間を除いた時間です。</small>}</div>}</React.Fragment>;})}</div></section>
       {path.length===0&&trend&&<div className="evaluation-auto"><EvaluationText {...trend}/></div>}
