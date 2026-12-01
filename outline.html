@@ -11077,6 +11077,17 @@ function evaluationRestDetails(rows,prepared,interval,worker,settingsByProc,work
   }
   return out.map(d=>({...d,min:(d.to-d.from)/60000}));
 }
+// Reports accept saved support slots in either start/end or start/minutes format.
+function evaluationSupportSchedule(order,settings,date){
+  const normalize=slots=>(Array.isArray(slots)?slots:[]).flatMap(slot=>{
+    const from=instructionMinute(slot.from);
+    const savedTo=instructionMinute(slot.to);
+    const to=savedTo!==null?savedTo:from!==null&&Number(slot.minutes)>0?from+Number(slot.minutes):null;
+    return from!==null&&to!==null&&to>from&&to<=1440?[{from:min2hm(from),to:min2hm(to)}]:[];
+  });
+  const own=normalize(order.scheduleOverride?.supports);
+  return own.length?own:normalize(settings?.lineSupportByDate?.[date]);
+}
 function workTimeReview(rows,settingsByProc,scope,worker,procId,all){
   const planned=new Map(),actual=[],groups=new Map();
   for(const order of rows||[]){
@@ -11109,7 +11120,7 @@ function workTimeReview(rows,settingsByProc,scope,worker,procId,all){
     for(const order of group.orders){
       const settingsOrder={...order,assignedWorkerId:group.workerId};
       const rests=regularScheduleBreaks(group.orders,settingsOrder,settings);
-      const supports=order.scheduleOverride?.supports??lineSupportBreaks(settings,group.date);
+      const supports=evaluationSupportSchedule(order,settings,group.date);
       for(const [kind,slots] of [['break',rests],['support',supports]]){
         for(const slot of slots||[]){
           const from=day+hm2min(slot.from)*60000,to=day+hm2min(slot.to)*60000;
@@ -11217,6 +11228,21 @@ function evaluationPauseChart(review,scope,kind){
   const complete=planned.length>0&&planned.every(p=>(evidence.get(p.workerId+'|'+evaluationDay(p.from))||[]).some(a=>a.from<p.to&&a.to>p.from));
   return {planned:plan,actual:minutes,recorded:actual.length>0,rate:complete&&minutes>0?evaluationNumber(plan/minutes*100):null};
 }
+function evaluationChangeoverChart(rows,scope,worker){
+  const items=[];
+  for(const row of rows){
+    if(worker&&row.key!==worker)continue;
+    if(row.from<scope.from||row.to>scope.to||!(row.to>=row.from))continue;
+    const detail=changeoverScopeBreakdown(row,{from:row.from,to:row.to});
+    const actual=Math.max(0,detail.intervalSeconds-detail.excludedSeconds)/60;
+    const loss=adminChangeoverScopeSeconds(row,{from:row.from,to:row.to})/60;
+    if(!Number.isFinite(actual)||!Number.isFinite(loss))continue;
+    items.push({id:row.prev.id+'|'+row.nextOrder.id,label:row.date+' '+row.previous+' → '+row.next,
+      planned:5,actual,loss,rate:actual>0?evaluationNumber(5/actual*100):null});
+  }
+  const planned=items.length*5,actual=items.reduce((sum,r)=>sum+r.actual,0),loss=items.reduce((sum,r)=>sum+r.loss,0);
+  return {items,planned,actual,loss,rate:actual>0?evaluationNumber(planned/actual*100):null};
+}
 function evaluationChartStops(prepared,scope,worker){
   const windows=[];
   for(const entry of prepared)for(const segment of entry.segments){
@@ -11230,6 +11256,12 @@ function evaluationChartStops(prepared,scope,worker){
   return evaluationUnionMinutes(windows,scope);
 }
 const PERIOD_CHART_TEXT={
+  '予定未設定':['Jadwal belum diatur','Sem horário previsto','Chưa đặt lịch'],
+  '未記録':['Belum dicatat','Sem registro','Chưa ghi nhận'],
+  '基準':['Standar','Padrão','Tiêu chuẩn'],
+  '超過ロス':['Waktu hilang berlebih','Perda excedente','Thời gian tổn thất vượt mức'],
+  '切り替え1回の基準は5分です。休憩・応援などの除外時間を引いた実績と比較します。':['Standar tiap pergantian adalah 5 menit. Bandingkan dengan waktu aktual setelah mengurangi waktu yang dikecualikan, seperti istirahat dan bantuan lini.','O padrão é de 5 minutos por troca. Compare com o tempo real após excluir pausas e apoio à linha.','Tiêu chuẩn mỗi lần đổi là 5 phút. So sánh với thực tế sau khi trừ thời gian được loại như nghỉ và hỗ trợ chuyền.'],
+  '開始・終了が対象期間内の切り替えのみ表示します。':['Hanya pergantian yang dimulai dan selesai dalam periode ini ditampilkan.','São exibidas somente trocas iniciadas e encerradas no período.','Chỉ hiển thị các lần đổi bắt đầu và kết thúc trong kỳ.'],
   '期間のグラフ':['Grafik periode','Gráficos do período','Biểu đồ trong kỳ'],
   '計画ごとの達成率':['Capaian per rencana','Taxa por plano','Tỷ lệ theo kế hoạch'],
   '算出可能な計画のみ':['Hanya rencana yang dapat dihitung','Somente planos calculáveis','Chỉ các kế hoạch tính được'],
@@ -11244,7 +11276,7 @@ const PERIOD_CHART_TEXT={
 function periodChartText(key,lang){const index=['id','pt-BR','vi'].indexOf(lang);return index<0?key:PERIOD_CHART_TEXT[key]?.[index]||evaluationText(key,lang);}
 function PeriodEvaluationCharts({prepared,rows,planRates,settingsByProc,scope,worker,procId,all,changeoverRows,now}){
   const {lang,t}=useLang();
-  const [page,setPage]=useState(0);
+  const [page,setPage]=useState(0),[changePage,setChangePage]=useState(0);
   const text=key=>periodChartText(key,lang);
   const model=React.useMemo(()=>{
     const interval={...scope,to:Math.min(scope.to,now)};
@@ -11262,17 +11294,18 @@ function PeriodEvaluationCharts({prepared,rows,planRates,settingsByProc,scope,wo
       const rest=evaluationPauseChart(review,end,'break'),support=evaluationPauseChart(review,end,'support');
       return {...b,hasWork,loss:changes.length?changes.reduce((sum,g)=>sum+adminChangeoverScopeSeconds(g,end),0)/60:null,rest,support,other:hasWork?evaluationChartStops(prepared,end,worker):null};
     });
-    return {plans,buckets,rest:evaluationPauseChart(review,interval,'break'),support:evaluationPauseChart(review,interval,'support')};
+    return {plans,buckets,changeovers:evaluationChangeoverChart(changeoverRows,interval,worker),rest:evaluationPauseChart(review,interval,'break'),support:evaluationPauseChart(review,interval,'support')};
   },[prepared,rows,planRates,settingsByProc,scope.from,scope.to,scope.kind,worker,procId,all,changeoverRows,now]);
-  useEffect(()=>setPage(0),[scope.from,scope.to,worker,procId,all]);
+  useEffect(()=>{setPage(0);setChangePage(0);},[scope.from,scope.to,worker,procId,all]);
+  const currentChangePage=Math.min(changePage,Math.max(0,Math.ceil(model.changeovers.items.length/30)-1));
   const currentPage=Math.min(page,Math.max(0,Math.ceil(model.plans.plans.length/30)-1));
   function bars(data,series,percent=false){
     const available=data.filter(d=>series.some(s=>d[s.key]!==null&&Number.isFinite(d[s.key])));
     if(!available.length)return <p>{text('算出できる記録がありません。')}</p>;
     const max=Math.max(percent?120:1,...available.flatMap(d=>series.map(s=>d[s.key]||0)));
-    return <div className="period-chart-rows">{available.map((d,i)=><div key={d.id||i} className="period-chart-row"><div className="period-chart-label">{d.label}</div><div>{series.map(s=>d[s.key]===null||!Number.isFinite(d[s.key])?null:<div key={s.key} className="period-chart-series"><span>{s.label}</span><div className="period-chart-track">{percent&&<i style={{left:(100/max*100)+'%'}}/>}<div className="period-chart-bar" style={{width:Math.min(100,Math.max(0,d[s.key]/max*100))+'%',background:s.color}}/></div><strong>{evaluationNumber(d[s.key])}{percent?'%':' '+t('分')}</strong></div>)}{!percent&&d.rate!==undefined&&<small>{text('予定達成率')}：{d.rate===null?'—':d.rate+'%'}</small>}</div></div>)}</div>;
+    return <div className="period-chart-rows">{available.map((d,i)=><div key={d.id||i} className="period-chart-row"><div className="period-chart-label">{d.label}</div><div>{series.map(s=>d[s.key]===null||!Number.isFinite(d[s.key])?(s.missingLabel?<div key={s.key} className="period-chart-series"><span>{s.label}</span><span style={{gridColumn:'2 / -1',color:'#64748b'}}>{s.missingLabel}</span></div>:null):<div key={s.key} className="period-chart-series"><span>{s.label}</span><div className="period-chart-track">{percent&&<i style={{left:(100/max*100)+'%'}}/>}<div className="period-chart-bar" style={{width:Math.min(100,Math.max(0,d[s.key]/max*100))+'%',background:s.color}}/></div><strong>{evaluationNumber(d[s.key])}{percent?'%':' '+t('分')}</strong></div>)}{!percent&&d.loss!==undefined&&<div><strong>{text('超過ロス')}：{evaluationNumber(d.loss)} {t('分')}</strong></div>}{!percent&&d.rate!==undefined&&<small>{text('予定達成率')}：{d.rate===null?'—':d.rate+'%'}</small>}</div></div>)}</div>;
   }
-  function pauseCard(kind,label){const total=model[kind],data=model.buckets.map(b=>({label:b.label,planned:b[kind].planned||null,actual:b[kind].recorded?b[kind].actual:null,rate:b[kind].rate}));return <article className="period-chart-card"><h4>{text(label)} <span>{evaluationNumber(total.actual)} {t('分')} ／ {text('予定達成率')} {total.rate===null?'—':total.rate+'%'}</span></h4>{bars(data,[{key:'planned',label:t('予定'),color:'#94a3b8'},{key:'actual',label:t('実績'),color:kind==='rest'?'#ca8a04':'#2563eb'}])}<p>{text('予定÷実績×100。長い場合は100％未満、短い場合は100％超。未記録は判定しません。')}</p></article>;}
+  function pauseCard(kind,label){const total=model[kind],data=model.buckets.map(b=>({label:b.label,planned:b[kind].planned||null,actual:b[kind].recorded?b[kind].actual:null,rate:b[kind].rate}));return <article className="period-chart-card"><h4>{text(label)} <span>{t('予定')} {total.planned>0?evaluationNumber(total.planned)+' '+t('分'):text('予定未設定')} ／ {t('実績')} {total.recorded?evaluationNumber(total.actual)+' '+t('分'):text('未記録')} ／ {text('予定達成率')} {total.rate===null?'—':total.rate+'%'}</span></h4>{bars(data,[{key:'planned',label:t('予定'),color:'#94a3b8',missingLabel:text('予定未設定')},{key:'actual',label:t('実績'),missingLabel:text('未記録'),color:kind==='rest'?'#ca8a04':'#2563eb'}])}<p>{text('予定÷実績×100。長い場合は100％未満、短い場合は100％超。未記録は判定しません。')}</p></article>;}
   return <section className="evaluation-summary period-evaluation-charts" aria-label={text('期間のグラフ')}>
     <h3>{text('期間のグラフ')} <small>{scope.label}</small></h3>
     <article className="period-chart-card"><h4>{text('計画ごとの達成率')} <span>{model.plans.rate===null?'—':model.plans.rate+'%'} ／ {text('算出可能な計画のみ')} {model.plans.plans.length}</span></h4>
@@ -11280,7 +11313,10 @@ function PeriodEvaluationCharts({prepared,rows,planRates,settingsByProc,scope,wo
       {bars(model.plans.plans.slice(currentPage*30,currentPage*30+30).map(p=>({...p,label:p.date+' '+p.product+' '+p.name})),[{key:'rate',label:t('達成率'),color:'#16803c'}],true)}
       {model.plans.plans.length>30&&<div><button disabled={!currentPage} onClick={()=>setPage(currentPage-1)}>{text('前の計画')}</button> {currentPage+1} / {Math.ceil(model.plans.plans.length/30)} <button disabled={(currentPage+1)*30>=model.plans.plans.length} onClick={()=>setPage(currentPage+1)}>{text('次の計画')}</button></div>}
     </article>
-    <div className="period-chart-grid"><article className="period-chart-card"><h4>{text('品番切替ロス')}</h4>{bars(model.buckets.map(b=>({label:b.label,actual:b.loss})),[{key:'actual',label:t('実績'),color:'#dc2626'}])}</article>
+    <div className="period-chart-grid"><article className="period-chart-card"><h4>{text('品番切替ロス')}<span>{text('基準')} {evaluationNumber(model.changeovers.planned)} {t('分')} ／ {t('実績')} {evaluationNumber(model.changeovers.actual)} {t('分')} ／ {text('超過ロス')} {evaluationNumber(model.changeovers.loss)} {t('分')}</span></h4>
+      {bars(model.changeovers.items.slice(currentChangePage*30,currentChangePage*30+30),[{key:'planned',label:text('基準'),color:'#94a3b8'},{key:'actual',label:t('実績'),color:'#dc2626'}])}
+      {model.changeovers.items.length>30&&<div><button disabled={!currentChangePage} onClick={()=>setChangePage(currentChangePage-1)}>{text('前の計画')}</button> {currentChangePage+1} / {Math.ceil(model.changeovers.items.length/30)} <button disabled={(currentChangePage+1)*30>=model.changeovers.items.length} onClick={()=>setChangePage(currentChangePage+1)}>{text('次の計画')}</button></div>}
+      <p>{text('切り替え1回の基準は5分です。休憩・応援などの除外時間を引いた実績と比較します。')} {text('開始・終了が対象期間内の切り替えのみ表示します。')}</p></article>
       {pauseCard('rest','休憩')}{pauseCard('support','ライン応援')}
       <article className="period-chart-card"><h4>{text('その他停止')}</h4>{bars(model.buckets.map(b=>({label:b.label,actual:b.other})),[{key:'actual',label:t('実績'),color:'#7c3aed'}])}</article>
     </div>
