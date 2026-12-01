@@ -563,7 +563,8 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .plan-next-card{display:grid!important;grid-template-columns:minmax(0,1fr) minmax(180px,300px);gap:14px 18px!important}
 .plan-next-card>div:first-child{min-width:0;overflow-wrap:anywhere}
 .plan-next-card>div:first-child>div{min-width:0}
-.plan-next-card>button{grid-column:2;grid-row:1;padding:12px 20px!important;white-space:normal;overflow-wrap:anywhere;min-width:0}
+.plan-next-card>.plan-start-actions{grid-column:2;grid-row:1;display:flex;flex-direction:column;gap:10px;min-width:0}
+.plan-start-actions>button{padding:12px 20px!important;white-space:normal;overflow-wrap:anywhere;min-width:0;width:100%}
 .plan-next-card>.plan-break-target{grid-column:1/-1;grid-row:2;display:grid;grid-template-columns:repeat(2,minmax(0,1fr));min-width:0}
 .plan-break-target>div{min-width:0;overflow-wrap:anywhere}
 .plan-break-target strong{white-space:normal;overflow-wrap:anywhere}
@@ -571,7 +572,7 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .info-sheet-metrics{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px}
 .info-sheet-metrics>div{display:grid;gap:6px;padding:12px;background:#f2f6fd;border-radius:8px;overflow-wrap:anywhere}
 .info-sheet-metrics strong{font-size:24px;color:#12306b}
-@media(max-width:600px){.plan-next-card{grid-template-columns:minmax(0,1fr)}.plan-next-card>button{grid-column:1;grid-row:3;width:100%}.plan-next-card>.plan-break-target{grid-template-columns:minmax(0,1fr)}}
+@media(max-width:600px){.plan-next-card{grid-template-columns:minmax(0,1fr)}.plan-next-card>.plan-start-actions{grid-column:1;grid-row:3}.plan-next-card>.plan-break-target{grid-template-columns:minmax(0,1fr)}}
 
 
 /* Show every start-screen language without opening a menu. */
@@ -5089,7 +5090,7 @@ function WorkerMessageCard({message,lang}){
     {lang!=='ja'&&!message.bodies?.[lang]&&<strong style={{fontSize:14}}>{messageText(lang,'original')}</strong>}
     <div style={{fontSize:20,fontWeight:700,lineHeight:1.5,whiteSpace:'pre-wrap',overflowWrap:'anywhere'}}>{body}</div></>;
 }
-function WorkerMessageInbox({workerId,workerName,user}){
+function WorkerMessageInbox({workerId,workerName,user,embedded=false}){
   const {lang}=useLang();
   const messages=useWorkerMessages(workerId);
   const [saving,setSaving]=useState('');
@@ -5103,7 +5104,7 @@ function WorkerMessageInbox({workerId,workerName,user}){
     catch(e){setError(messageText(lang,'saveFailed'));}
     finally{setSaving('');}
   }
-  const box={flexShrink:0,margin:'8px 16px',padding:'10px 14px',borderRadius:10,border:'3px solid #c2410c',background:'#fff2bf',color:'#713300'};
+  const box={flexShrink:0,margin:embedded?0:'8px 16px',padding:'10px 14px',borderRadius:10,border:'3px solid #c2410c',background:'#fff2bf',color:'#713300'};
   if(!workerId)return <div style={{...box,borderWidth:1,fontWeight:700}}>{messageText(lang,'select')}</div>;
   if(!messages.rows.length&&!messages.error&&messages.connected)return null;
   return <section aria-label={messageText(lang,'title')} aria-live="polite" style={{...box,borderColor:unread.length?'#c2410c':'#94a3b8',background:unread.length?'#fff2bf':'#f1f5f9',maxHeight:'32vh',overflowY:'auto'}}>
@@ -8241,7 +8242,6 @@ function WorkPlanScreen({
       textOverflow: 'ellipsis',
       whiteSpace: 'normal'
     }}>🏭 <BiText value={proc.ja} />{selectedPlanWorkerId&&<>　｜ 👤 {workers[selectedPlanWorkerId]?.name||''}</>}</div>} />
-      <WorkerMessageInbox key={selectedPlanWorkerId} workerId={selectedPlanWorkerId} workerName={workers[selectedPlanWorkerId]?.name} user={user}/>
       <div style={{
       flex: 1,
       overflowY: 'auto',
@@ -8340,6 +8340,8 @@ function WorkPlanScreen({
               </div>
             </div>
             {(showBreakTargets||nextRow.individualPlan)&&<PlanBreakTarget target={plannedBreakTarget(nextRow,settings,now)}/>}
+            <div className="plan-start-actions">
+            <WorkerMessageInbox key={workPlanWorkerId(nextRow)} workerId={workPlanWorkerId(nextRow)} workerName={workers[workPlanWorkerId(nextRow)]?.name||nextRow.assignedWorkerName||nextRow.workerName} user={user} embedded/>
             <button onClick={() => openWorkerSelection(nextRow)} style={{
           minHeight: 72,
           padding: '0 36px',
@@ -8351,7 +8353,9 @@ function WorkPlanScreen({
         }}>
               <BiText value={'▶ ' + t('作業開始')} />
             </button>
+            </div>
           </div>} />
+        {!nextRow&&<WorkerMessageInbox key={selectedPlanWorkerId} workerId={selectedPlanWorkerId} workerName={workers[selectedPlanWorkerId]?.name} user={user}/>}
         {/* 計画表 */}
         <div className="plan-table-wrap" style={{
         border: '1px solid ' + LINE,
@@ -9635,7 +9639,6 @@ function WorkSheetScreen({
           <div style={{padding:12,background:'#F2F6FD',borderRadius:10}}>
             {fixedWorkerId||individual?<strong><BiText value="担当者"/>　{useWorker?.name||order.assignedWorkerName}</strong>:<WorkOrderWorkerPicker workers={workers} value={useWorker?workerId:''} onChange={setWorkerId} disabled={starting}/>}
           </div>
-          <WorkerMessageInbox key={useWorker?.id||''} workerId={useWorker?.id} workerName={useWorker?.name} user={user}/>
           {!useWorker&&<p role="status" style={{color:'#9a3412',margin:0}}><BiText value={WORKER_REQUIRED}/></p>}
           {!isTask&&<>
           {individual?<IndividualInstructionNotice order={order} now={new Date(noticeNow)} settings={settings}/>:<div style={{
@@ -9735,6 +9738,7 @@ function WorkSheetScreen({
           }}><BiText value={b('確認しました')} /></span>
           </label>
           </>}
+          <WorkerMessageInbox key={useWorker?.id||''} workerId={useWorker?.id} workerName={useWorker?.name} user={user} embedded/>
           <button onClick={start} disabled={starting || !canStart} style={{
           minHeight: 74,
           borderRadius: 12,
