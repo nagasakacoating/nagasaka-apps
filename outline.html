@@ -11297,7 +11297,7 @@ const EVALUATION_TEXTS={
  '達成率＝標準時間÷実働時間×100。100％が標準です。':['Capaian = waktu standar ÷ waktu kerja aktual × 100. 100% adalah standar.','Taxa de cumprimento = tempo padrão ÷ tempo real × 100. 100% é o padrão.','Tỷ lệ = thời gian tiêu chuẩn ÷ thời gian làm thực tế × 100. 100% là tiêu chuẩn.'],
  '休憩・ライン応援を除いた時間で評価します。':['Penilaian tidak mencakup istirahat dan Bantu Line.','A avaliação exclui pausas e apoio à linha.','Đánh giá không tính thời gian nghỉ và hỗ trợ dây chuyền.'],
  '時間帯ごとの評価です。それ以前の先行・遅れは持ち越しません。':['Setiap rentang dinilai sendiri. Selisih rentang sebelumnya tidak dibawa.','Cada intervalo é avaliado separadamente, sem carregar diferenças anteriores.','Mỗi khoảng được đánh giá riêng, không cộng dồn nhanh/chậm trước đó.'],
- '箱は完了時刻の区間に計上します。作業途中の箱があるため、短い区間の数値は上下します。':['Kotak dihitung pada rentang waktu selesainya. Kotak yang masih dikerjakan dapat membuat nilai rentang pendek naik turun.','As caixas são contadas no intervalo de conclusão. Caixas em andamento podem causar oscilações em intervalos curtos.','Thùng được tính vào khoảng thời gian hoàn thành. Thùng đang làm có thể khiến số liệu khoảng ngắn dao động.'],
+ '完了箱数は完了時刻の区間に計上します。時間帯をまたぐ箱の標準時間は、それぞれの区間の実働時間に応じて分けます。':['Kotak dihitung pada saat selesai. Waktu standar satu kotak yang melewati batas interval dibagi sesuai waktu kerja aktif di tiap interval.','As caixas são contadas no intervalo em que são concluídas. O tempo padrão de uma caixa que atravessa intervalos é dividido conforme o tempo de trabalho ativo em cada intervalo.','Thùng được tính vào khoảng thời gian hoàn thành. Thời gian chuẩn của thùng kéo dài qua nhiều khoảng được phân bổ theo thời gian làm việc thực tế trong từng khoảng.'],
  '管理者の調整時間は、全期間合計の先行・遅れに反映します。':['Penyesuaian pengelola diterapkan pada selisih total periode.','Os ajustes do administrador entram na diferença total do período.','Thời gian điều chỉnh của quản lý được tính vào chênh lệch tổng kỳ.'],
  'この期間に完了した作業はありません。':['Tidak ada pekerjaan selesai dalam periode ini.','Não há trabalhos concluídos neste período.','Không có công việc hoàn thành trong kỳ này.'],
  '標準時間または実働時間が不足しているため、達成率を判定できません。':['Waktu standar atau waktu kerja aktual tidak cukup untuk menghitung capaian.','Faltam dados de tempo padrão ou real para calcular a taxa.','Thiếu thời gian tiêu chuẩn hoặc thực tế nên không thể tính tỷ lệ.'],
@@ -11412,6 +11412,24 @@ function evaluationPrepare(orders,settingsByProc) {
     return {order,segments,shiftStart:evaluationStart(order,settingsByProc),get cycles(){return getCycles();}};
   });
 }
+// Credit each recorded box's standard to the same time windows as its actual work.
+function evaluationWindowStandard(segment,order,from,to){
+  let std=0,missing=false;
+  for(const cycle of segment.cycles){
+    const start=Math.max(segment.from,cycle.from);
+    const end=Math.min(segment.to,cycle.to);
+    if(!(cycle.from>0&&end>start)){
+      missing=true;continue;
+    }
+    const overlapFrom=Math.max(from,start),overlapTo=Math.min(to,end);
+    if(overlapTo<=overlapFrom||cycle.std===null)continue;
+    const total=evaluationActiveMs(order,start,end);
+    if(!(total>0)){if(cycle.std>0)missing=true;continue;}
+    const active=evaluationActiveMs(order,overlapFrom,overlapTo);
+    std+=cycle.std*active/total;
+  }
+  return {std,missing};
+}
 function evaluationMetric(prepared,scope,worker='') {
   const result={active:0,std:0,boxes:0,defects:0,anomalies:0,adjust:0,count:0,missing:false,unregistered:false,eligibleActive:0,eligibleStd:0};
   for(const entry of prepared){
@@ -11438,10 +11456,11 @@ function evaluationMetric(prepared,scope,worker='') {
       const active=whole?segment.active:evaluationActiveMs(order,from,to)/60000;
       const events=whole?[]:segment.cycles.filter(c=>c.to>windowStart&&c.to<=scope.to);
       const boxes=whole?segment.boxes:events.filter(c=>!c.fraction).length;
-      const std=whole?segment.std:events.reduce((sum,c)=>sum+(c.std||0),0);
+      const apportioned=whole||!hasTimes?null:evaluationWindowStandard(segment,order,from,to);
+      const std=whole?segment.std:apportioned?.std??0;
       result.active+=active;result.std+=std;result.boxes+=boxes;
       if(whole){if(result.defects!==null)result.defects+=Number(segment.row.defectCount)||0;result.adjust+=segment.adjust;}else result.defects=null;
-      if(!whole&&active>0&&(!hasTimes||!segment.timed))result.missing=true;
+      if(!whole&&active>0&&(!hasTimes||!segment.timed||apportioned?.missing))result.missing=true;
       if(active>0&&!segment.knownStandard)result.unregistered=true;
       if(segment.knownStandard){result.eligibleActive+=active;result.eligibleStd+=std;}
     }
@@ -11934,7 +11953,7 @@ function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdmin
       {!!total.adjust&&<p className="evaluation-note">{text('管理者の調整時間は、全期間合計の先行・遅れに反映します。')}</p>}
       {scope.kind!=='ten'&&<section className="evaluation-detail-section"><h3>{text(breakdown[scope.kind])}</h3>
         <p className="evaluation-note">{text('グラフや行を押すと、さらに詳しく見られます。')}</p>
-        {['day','hour'].includes(scope.kind)&&<p className="evaluation-note">{text('時間帯ごとの評価です。それ以前の先行・遅れは持ち越しません。')} {text('箱は完了時刻の区間に計上します。作業途中の箱があるため、短い区間の数値は上下します。')}</p>}
+        {['day','hour'].includes(scope.kind)&&<p className="evaluation-note">{text('時間帯ごとの評価です。それ以前の先行・遅れは持ち越しません。')} {text('完了箱数は完了時刻の区間に計上します。時間帯をまたぐ箱の標準時間は、それぞれの区間の実働時間に応じて分けます。')}</p>}
         <div className="evaluation-chart">{visible.map((child,i)=><button key={i} disabled={!child.metric.count} onClick={()=>setPath([...path,child])}>
           <strong style={{color:color(child.metric)}}>{rateText(child.metric)}</strong><small>総合 {child.overallRate===null?'—':child.overallRate+'%'}</small><div className="evaluation-bar-area"><span className="evaluation-standard-line" style={{bottom:100/maxRate*100+'%'}}/><span className="evaluation-bar" style={{height:(child.metric.rate||0)/maxRate*100+'%',background:color(child.metric)}}/></div><span>{child.label}</span>
         </button>)}</div>
@@ -11942,7 +11961,7 @@ function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdmin
           <tbody>{visible.map((child,i)=><tr key={i}><td><button disabled={!child.metric.count} onClick={()=>setPath([...path,child])}>{child.label}</button></td><td style={{color:color(child.metric)}}>{rateText(child.metric)}</td><td>{child.metric.boxes}</td><td>{child.metric.missing?'—':evaluationNumber(child.metric.std)}</td><td>{evaluationNumber(child.metric.active)}</td><td>{diffText(child.metric)}</td><td>{auto(child.metric)}</td></tr>)}</tbody></table></div>
       </section>}
       {scope.kind==='ten'&&<section className="evaluation-detail-section"><h3>{scope.label}　{text('1箱ごと')}</h3>
-        <p className="evaluation-note">{text('箱は完了時刻の区間に計上します。作業途中の箱があるため、短い区間の数値は上下します。')}</p>
+        <p className="evaluation-note">{text('完了箱数は完了時刻の区間に計上します。時間帯をまたぐ箱の標準時間は、それぞれの区間の実働時間に応じて分けます。')}</p>
         <div className="evaluation-table-wrap"><table className="evaluation-table"><thead><tr>{['呼称','担当者','完了箱数','開始・完了','標準','実働','達成率','アプリの自動評価'].map(label=><th key={label}>{text(label)}</th>)}</tr></thead><tbody>
           {boxRows.map((cycle,i)=>{const m={count:1,missing:cycle.active===null||cycle.from<cycle.segment.from,active:cycle.active||0,eligibleActive:cycle.active||0,std:cycle.std||0,diff:(cycle.std||0)-(cycle.active||0),rate:cycle.from>=cycle.segment.from&&cycle.std!==null&&cycle.active>0?evaluationNumber(cycle.std/cycle.active*100):null};return <tr key={i}><td>{cycle.entry.order.hinban}</td><td>{cycle.segment.name}</td><td>{cycle.fraction?text('端数'):cycle.n}{cycle.fraction?' '+cycle.fraction+' '+t('個'):''}</td><td>{cycle.from?evaluationClock(cycle.from,true):text('時刻不明')} ～ {evaluationClock(cycle.to,true)}</td><td>{cycle.std===null?'—':evaluationNumber(cycle.std)}</td><td>{cycle.active===null?'—':evaluationNumber(cycle.active)}</td><td style={{color:color(m)}}>{rateText(m)}</td><td>{auto(m)}</td></tr>;})}
         </tbody></table></div>
