@@ -614,6 +614,11 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 }
 /* Outline metronome: its screen, dock and print layout are independent of production controls. */
 .outline-metro-trigger{font-weight:750}
+.om-start-gate{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:6px;border:1px solid #d6b862;border-radius:9px;background:#fff3cd;color:#614205;font-weight:750;padding:7px 9px}
+.om-start-gate.is-confirmed{border-color:#80b79c;background:#e3f3e9;color:#185939}
+.om-start-gate p{margin:0;flex:1 1 130px}
+.om-start-gate .outline-metro-trigger{min-height:42px;padding:5px 9px}
+
 .outline-metro-dialog{width:min(900px,calc(100vw - 18px));max-height:calc(100dvh - 18px);margin:auto;border:1px solid #9db1c9;border-radius:14px;padding:0;color:#173455;background:#f8fafc;box-shadow:0 16px 70px #08224177;overscroll-behavior:contain}
 .outline-metro-dialog::backdrop{background:#142b46aa}
 .outline-metro-dialog [hidden]{display:none!important}
@@ -902,7 +907,7 @@ function ordersWithMasterKosu(orders, master) {
   return Object.fromEntries(Object.entries(orders).map(([id,order])=>[id,withMasterKosu(order,master)]));
 }
 
-async function startWorkOrder({order,hinban,procId,payload}){
+async function startWorkOrder({order,hinban,procId,payload,metroRecordId}){
   const isTask=order.kind==='task';
   const ref=db.collection('workOrders').doc(order.id);
   const guardRef=db.collection('kanbanSettings').doc('runtime');
@@ -928,7 +933,15 @@ async function startWorkOrder({order,hinban,procId,payload}){
     }
     const standard=!isTask&&!current.individualPlan?.freeText&&ms?.exists ?
       {kosu:Number(withMasterKosu(current,{[hinban]:ms.data()}).kosu)||0} : {};
-    tx.update(ref,{...payload,...standard,lossAccountingVersion:2,restReviewPending:true,workerId:worker.id,workerName:worker.name,...(usesQr?{qrMode:'kanban-v1'}:{})});
+    let metroPatch={};
+    if(procId===OUTLINE_METRO_REQUIRED_PROCESS){
+      if(!/^p7_20\d{2}-\d{2}_[A-Za-z0-9_-]{1,64}$/.test(metroRecordId||''))throw new Error(OM_LABELS.startRequired[0]);
+      const checkSnap=await tx.get(db.collection('outlineMetronomeRecords').doc(metroRecordId));
+      const check=checkSnap.exists&&checkSnap.data();
+      if(!omMatchesStart(check,omStartScope({...current,id:order.id},worker.id)))throw new Error(OM_LABELS.startRequired[0]);
+      metroPatch={metronomeStart:{recordId:metroRecordId,confirmedAt:check.confirmedAt,tenths:check.tenths}};
+    }
+    tx.update(ref,{...payload,...standard,...metroPatch,lossAccountingVersion:2,restReviewPending:true,workerId:worker.id,workerName:worker.name,...(usesQr?{qrMode:'kanban-v1'}:{})});
   });
 }
 function TranslationStatus() {
@@ -8192,6 +8205,7 @@ function PlanBreakTarget({target, compact=false}) {
 
 /* メトロノーム: 作業指示・実績には書き込まず、保存ボタンで工程別履歴へ記録。 */
 const OUTLINE_METRO_PROCESSES=new Set(['p1','p2','p3','p4','p6','p7','p8']);
+const OUTLINE_METRO_REQUIRED_PROCESS='p7';
 let outlineMetroOpen=0;
 const OM_LABELS={
   name:['メトロノーム','Metronom','Metrônomo','Máy đếm nhịp'],
@@ -8228,9 +8242,43 @@ const OM_LABELS={
   print:['印刷・PDF保存','Cetak / Simpan PDF','Imprimir / Salvar PDF','In / Lưu PDF'],
   year:['対象年','Tahun','Ano','Năm'],month:['対象月','Bulan','Mês','Tháng'],
   paper:['用紙サイズ','Ukuran kertas','Tamanho do papel','Khổ giấy'],
-  clear:['消す','Hapus','Limpar','Xóa']
+  clear:['消す','Hapus','Limpar','Xóa'],
+  startRequired:['作業開始前に、この作業のメトロノーム確認を行ってください。','Lakukan pengecekan metronom untuk pekerjaan ini sebelum mulai.','Faça a verificação do metrônomo desta tarefa antes de iniciar.','Hãy kiểm tra nhịp cho công việc này trước khi bắt đầu.'],
+  startMatched:['この作業のメトロノーム確認済み','Metronom sudah dicek untuk pekerjaan ini','Metrônomo desta tarefa confirmado','Đã xác nhận nhịp cho công việc này'],
+  startChecking:['メトロノームの確認記録を読み込み中…','Memuat pengecekan metronom…','Carregando verificação do metrônomo…','Đang tải xác nhận nhịp…'],
+  startWorker:['メトロノーム確認の前に担当者を選択してください。','Pilih petugas sebelum mengecek metronom.','Escolha o operador antes de verificar o metrônomo.','Chọn người phụ trách trước khi kiểm tra nhịp.']
 };
 function omLabel(lang,key){return OM_LABELS[key][Math.max(0,['ja','id','pt-BR','vi'].indexOf(lang))];}
+function omStartScope(order,workerId){
+  if(order.procId!==OUTLINE_METRO_REQUIRED_PROCESS||!workerId||!order.id)return null;
+  return {orderId:order.id,workerId,signature:JSON.stringify([order.date||'',order.kind||'',order.hinban||'',order.taskName||'',!!order.individualPlan?.freeText])};
+}
+function omMatchesStart(record,scope){
+  return !!scope&&record?.procId===OUTLINE_METRO_REQUIRED_PROCESS&&record?.confirmation==='matched'
+    &&record.startOrderId===scope.orderId&&record.startWorkerId===scope.workerId&&record.startSignature===scope.signature
+    &&Number.isSafeInteger(record.elapsedMs)&&record.elapsedMs>=60000
+    &&Number.isSafeInteger(record.tenths)&&record.tenths>=1&&record.tenths<=6000
+    &&Number.isFinite(record.confirmedAt)&&!!record.savedAt;
+}
+function useOutlineMetroStartCheck(scope){
+  const orderId=scope?.orderId||'',workerId=scope?.workerId||'',signature=scope?.signature||'';
+  const key=scope?JSON.stringify([orderId,workerId,signature]):'';
+  const [state,setState]=useState({key:'',id:'',status:'loading'});
+  useEffect(()=>{
+    if(!key)return;
+    let active=true;
+    const unwatch=db.collection('outlineMetronomeRecords').where('startOrderId','==',orderId)
+      .onSnapshot({includeMetadataChanges:true},snap=>{
+        if(!active)return;
+        if(snap.metadata?.fromCache){setState({key,id:'',status:'loading'});return;}
+        const newest=snap.docs.filter(d=>!d.metadata?.hasPendingWrites&&omMatchesStart(d.data(),{orderId,workerId,signature}))
+          .sort((a,b)=>b.data().confirmedAt-a.data().confirmedAt)[0];
+        setState({key,id:newest?.id||'',status:'ready'});
+      },()=>{if(active)setState({key,id:'',status:'error'});});
+    return()=>{active=false;unwatch();};
+  },[key,orderId,workerId,signature]);
+  return state.key===key?state:{key,id:'',status:'loading'};
+}
 function omTenths(value){
   const text=String(value??'').normalize('NFKC').trim().replace(',','.').replace(/^\./,'0.');
   const match=/^(\d{1,3})(?:\.(\d?))?$/.exec(text);
@@ -8283,7 +8331,7 @@ function OutlineMetroVisual({sample,animate,view}){
   return <div className="om-timing" ref={el} aria-hidden="true"><span className="om-disc"/><div className="om-bar"><div className="om-fill" ref={fill}/></div><span className="om-count" ref={count}>0</span></div>;
 }
 
-function OutlineMetronome({proc,user,productHint=''}){
+function OutlineMetronome({proc,user,productHint='',startCheck=null}){
   const {lang}=useLang(),tr=k=>omLabel(lang,k);
   const key='outline-metronome-v1:'+proc.id;
   const [shown,setShown]=useState(''),[input,setInput]=useState(()=>{
@@ -8417,7 +8465,8 @@ function OutlineMetronome({proc,user,productHint=''}){
       const month=omJst(record.startedAt).slice(0,7);
       const id=proc.id+'_'+month+'_'+record.id;
       const data={...record,procId:proc.id,product:product.trim().slice(0,60),note:memo.trim().slice(0,100),
-        confirmation:'matched',confirmedAt:Date.now(),savedAt:firebase.firestore.FieldValue.serverTimestamp()};
+        confirmation:'matched',confirmedAt:Date.now(),savedAt:firebase.firestore.FieldValue.serverTimestamp(),
+        ...(startCheck?{startOrderId:startCheck.orderId,startWorkerId:startCheck.workerId,startSignature:startCheck.signature}:{})};
       delete data.id;
       let timeout;
       try{await Promise.race([db.collection('outlineMetronomeRecords').doc(id).set(data),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('save timeout')),10000);})]);}
@@ -8471,7 +8520,7 @@ function OutlineMetronome({proc,user,productHint=''}){
           <div className="om-actions"><button type="button" className="om-primary" disabled={!canConfirm} onClick={save}>{tr(saving?'saving':'match')}</button>
             <small className={'om-message'+(error?' om-error':'')} role={error?'alert':'status'}>{message?tr(message):tr(canConfirm?'adjust':'ready')}</small>
           </div>
-          <div className="om-meta"><label className="om-input">{tr('product')}<input maxLength={60} disabled={saving} value={product} onChange={e=>setProduct(e.target.value)}/></label>
+          <div className="om-meta"><label className="om-input">{tr('product')}<input maxLength={60} readOnly={!!startCheck} disabled={saving} value={product} onChange={e=>setProduct(e.target.value)}/></label>
             <label className="om-input">{tr('note')}<input maxLength={100} disabled={saving} value={memo} onChange={e=>setMemo(e.target.value)}/></label></div>
         </div>
         <section className="om-records">
@@ -9966,13 +10015,16 @@ function WorkSheetScreen({
   const fixedWorkerId=order.assignedWorkerId;
   const useWorker=workers?.[fixedWorkerId||workerId];
   const sheetChangeover=pendingChangeoverNotices(orders,proc.id,order.date,settings,noticeNow,useWorker?.id,order.id)[0];
-  const canStart=!!(useWorker?.name?.trim() && qrReady && (isTask || ack));
+  const metroRequired=proc.id===OUTLINE_METRO_REQUIRED_PROCESS;
+  const metroStartScope=omStartScope(order,useWorker?.id);
+  const metroCheck=useOutlineMetroStartCheck(metroStartScope);
+  const canStart=!!(useWorker?.name?.trim() && qrReady && (isTask || ack) && (!metroRequired||metroCheck.id));
   async function start(){
     if(starting||!canStart)return;
     setStarting(true);
     try{
       const payload={status:'running',startAt:Date.now(),workerId:useWorker.id,...(isTask?{}:{kosu,capacity:cap})};
-      await startWorkOrder({order,hinban,procId:proc.id,payload});
+      await startWorkOrder({order,hinban,procId:proc.id,payload,metroRecordId:metroCheck.id});
       onStart(order.id);
     } catch (e) {
       showBiDialog('alert', workStartErrorMessage(e));
@@ -10151,6 +10203,10 @@ function WorkSheetScreen({
           </label>
           </>}
           <WorkerMessageInbox key={useWorker?.id||''} workerId={useWorker?.id} workerName={useWorker?.name} user={user} embedded/>
+          {metroRequired&&<section className={'om-start-gate'+(metroCheck.id?' is-confirmed':'')} aria-label={omLabel(lang,'name')}>
+            <p role="status">{omLabel(lang,!metroStartScope?'startWorker':metroCheck.id?'startMatched':metroCheck.status==='error'?'loadError':metroCheck.status==='loading'?'startChecking':'startRequired')}</p>
+            {metroStartScope&&<OutlineMetronome key={metroCheck.key} proc={proc} user={user} productHint={(isTask?order.taskName:hinban)||''} startCheck={metroStartScope}/>}
+          </section>}
           <button onClick={start} disabled={starting || !canStart} style={{
           minHeight: 74,
           borderRadius: 12,
