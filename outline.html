@@ -612,6 +612,70 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .workrun-screen .app-footer .footer-button{min-height:38px}
 .workrun-screen .workrun-layout>.workrun-controls,.workrun-screen .workrun-layout>.workrun-observe{padding:6px!important;gap:6px!important}
 }
+/* Outline metronome: its screen, dock and print layout are independent of production controls. */
+.outline-metro-trigger{font-weight:750}
+.outline-metro-dialog{width:min(900px,calc(100vw - 18px));max-height:calc(100dvh - 18px);border:1px solid #9db1c9;border-radius:14px;padding:0;color:#173455;background:#f8fafc;box-shadow:0 16px 70px #08224177;overscroll-behavior:contain}
+.outline-metro-dialog::backdrop{background:#142b46aa}
+.outline-metro-dialog [hidden]{display:none!important}
+.om-header,.om-actions,.om-timing,.om-months{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.om-header{position:sticky;top:0;z-index:2;justify-content:space-between;background:#14375e;color:#fff;padding:8px 12px}
+.om-header h2{margin:0;font-size:1.15rem}
+.om-body{display:grid;gap:9px;padding:12px}
+.om-instruction{margin:0;background:#fff3cd;color:#614205;border:1px solid #d6b862;border-radius:8px;padding:7px 9px;font-weight:750}
+.om-remaining{font-variant-numeric:tabular-nums}.om-remaining strong{font-size:1.15em}
+.om-dock-check{display:flex;align-items:center;gap:6px;margin-top:5px}.om-dock-check button{min-height:32px;font-size:.78rem}.om-dock-check button:disabled{opacity:.7}
+.om-controls{display:grid;grid-template-columns:minmax(0,1fr) 156px;gap:10px;align-items:start}
+.om-body button,.om-header button,.om-dock button{border:1px solid #9db1c9;background:#fff;color:#193956;border-radius:8px;font-weight:700;padding:5px 10px;min-height:42px;cursor:pointer}
+.om-body button:disabled,.om-header button:disabled{opacity:.55;cursor:default}
+.om-actions .om-primary,.om-dock .om-primary{background:#145a96;color:#fff;border-color:#145a96}
+.om-actions .om-stop,.om-dock .om-stop{background:#a23225;color:#fff;border-color:#a23225}
+.om-input{display:flex;flex-direction:column;gap:3px;font-weight:650;min-width:0}
+.om-input input,.om-input select{color:#102e53;border:1px solid #9db1c9;background:#fff;border-radius:8px;padding:7px 9px;min-height:42px;max-width:100%}
+.om-input .om-seconds{font-size:1.5rem;font-weight:800;letter-spacing:.03em;width:8ch;font-variant-numeric:tabular-nums}
+.om-pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
+.om-pad button{padding:4px;min-height:35px;font-size:1rem}
+.om-timing{margin:7px 0;display:grid;grid-template-columns:auto minmax(0,1fr) auto;column-gap:9px;background:#e8f0f8;padding:8px;border-radius:9px}
+.om-disc{display:block;width:36px;height:36px;border:3px solid #27649a;border-radius:50%;background:#fff}
+.om-timing[data-beat="yes"] .om-disc{background:#1262a2;border-color:#0b4473}
+.om-count{font-variant-numeric:tabular-nums;font-size:1.5rem;font-weight:850;min-width:3ch;text-align:right}
+.om-bar{height:14px;border-radius:8px;background:#cad9e7;overflow:hidden}
+.om-fill{height:100%;width:100%;background:#1262a2;transform:scaleX(0);transform-origin:left center}
+@media(prefers-reduced-motion:reduce){.om-timing[data-beat="yes"] .om-disc{background:#fff;border-color:#27649a}}
+.om-meta{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px;margin:9px 0}
+.om-message{margin:4px 0;font-weight:650;color:#20537b}.om-error{color:#9a271b}
+.om-records{border-top:1px solid #bdd0e1;padding-top:8px}
+.om-records h3{font-size:1rem;margin:2px 0 6px}
+.om-scroll{margin:8px 0;max-height:240px;overflow:auto}
+.om-log{width:100%;border-collapse:collapse;font-size:.85rem}
+.om-log :is(th,td){border:1px solid #b3c7da;padding:5px 7px;overflow-wrap:anywhere;text-align:left}
+.om-log th{background:#dcecf7;position:sticky;top:0}.om-log td:nth-child(2){font-weight:750;white-space:nowrap}
+.om-dock{position:fixed;z-index:5000;right:8px;top:8px;max-width:calc(100vw - 16px);background:#14375e;color:#fff;border-radius:10px;padding:6px 8px;box-shadow:0 5px 20px #08224155}
+.om-dock-message{display:block;max-width:32ch;margin-top:4px}
+.om-dock .om-timing{margin:4px 0 0;color:#173455;padding:4px 6px}
+.om-dock .om-disc{height:21px;width:21px}.om-dock .om-count{font-size:1rem}.om-dock .om-bar{height:7px}
+@media(max-width:500px){.om-controls{grid-template-columns:minmax(0,1fr) 91px}.om-pad{gap:2px}.om-pad button{min-height:32px}.om-meta{grid-template-columns:1fr}.om-body{padding:7px}.om-header{padding:5px 7px}}
+.outline-metro-print{display:none}
+@page outlineMetroA3{size:A3 landscape;margin:9mm}
+@page outlineMetroA4{size:A4 landscape;margin:8mm}
+@media print{
+ body.outline-metro-printing{display:block!important;height:auto!important;overflow:visible!important;background:#fff!important;margin:0!important}
+ body.outline-metro-printing>:not(.outline-metro-print){display:none!important}
+ body.outline-metro-printing>.outline-metro-print{display:block!important;color:#142a40;-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .outline-metro-print *{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+ .outline-metro-sheet{break-after:page;page:outlineMetroA4;font:9pt/1.22 sans-serif}
+ .outline-metro-print[data-size="a3"] .outline-metro-sheet{page:outlineMetroA3;font-size:11pt}
+ .outline-metro-sheet:last-child{break-after:auto}
+ .outline-metro-sheet h1{margin:0 0 2mm;font-size:17pt}
+ .outline-metro-sheet p{margin:0 0 3mm}
+ .outline-metro-sheet table{border-collapse:collapse;width:100%;table-layout:fixed}
+ .outline-metro-sheet thead{display:table-header-group}
+ .outline-metro-sheet .outline-metro-print-title{background:#fff;border:0;padding:0}
+ .outline-metro-sheet :is(th,td){border:.25mm solid #8199ac;padding:1.4mm 1.8mm;text-align:left;overflow-wrap:anywhere}
+ .outline-metro-sheet th{background:#d7eaf5}
+ .outline-metro-sheet tbody tr{break-inside:avoid}
+ .outline-metro-sheet tbody tr:nth-child(even){background:#f0f6fb}
+ .outline-metro-sheet td:nth-child(2){font-weight:750;white-space:nowrap;background:#e8f2fd}
+}
 </style>
 
 <link rel="icon" href="./outline-favicon.ico?v=20261028b" sizes="any">
@@ -8125,6 +8189,308 @@ function PlanBreakTarget({target, compact=false}) {
   </div>;
 }
 
+/* メトロノーム: 作業指示・実績には書き込まず、保存ボタンで工程別履歴へ記録。 */
+const OUTLINE_METRO_PROCESSES=new Set(['p1','p2','p3','p4','p6','p7','p8']);
+let outlineMetroOpen=0;
+const OM_LABELS={
+  name:['メトロノーム','Metronom','Metrônomo','Máy đếm nhịp'],
+  interval:['間隔（秒）','Interval (detik)','Intervalo (s)','Khoảng (giây)'],
+  start:['開始','Mulai','Iniciar','Bắt đầu'],stop:['停止','Berhenti','Parar','Dừng'],
+  close:['閉じる','Tutup','Fechar','Đóng'],mini:['縮小','Perkecil','Minimizar','Thu nhỏ'],
+  expand:['開く','Buka','Abrir','Mở'],sound:['音を出す','Bunyikan','Som','Bật âm thanh'],
+  instruction:['実際の作業を1分間行い、タイミングが合っている事を確認する事','Lakukan pekerjaan selama 1 menit dan pastikan waktunya sesuai.','Execute o trabalho por 1 minuto e confirme se o ritmo está correto.','Làm công việc thực tế trong 1 phút và kiểm tra nhịp có khớp không.'],
+  remaining:['確認まで（秒）','Sisa sebelum pengecekan (dtk)','Tempo até confirmar (s)','Còn lại để xác nhận (giây)'],
+  match:['タイミングが合いました','Waktunya sesuai','Ritmo correto','Nhịp đã khớp'],
+  checked:['一致を確認済み','Sesuai, sudah dicek','Ritmo confirmado','Đã xác nhận khớp'],
+  checkCol:['確認結果','Hasil pengecekan','Resultado','Kết quả xác nhận'],
+  adjust:['合わない場合は停止し、秒数を調整してからもう一度開始してください。','Jika tidak sesuai, berhenti dan sesuaikan interval, lalu mulai lagi.','Se não corresponder, pare, ajuste o intervalo e reinicie.','Nếu không khớp, hãy dừng, chỉnh khoảng thời gian rồi bắt đầu lại.'],
+  short:['1分未満で停止しました。確認するには、もう一度開始してください。','Berhenti sebelum 1 menit. Mulai lagi untuk mengecek.','Parou antes de 1 minuto. Reinicie para confirmar.','Dừng trước 1 phút. Bắt đầu lại để xác nhận.'],
+  saving:['保存中…','Menyimpan…','Salvando…','Đang lưu…'],
+  saved:['記録を保存しました。','Catatan disimpan.','Registro salvo.','Đã lưu bản ghi.'],
+  saveError:['保存できませんでした。通信を確認してもう一度お試しください。','Gagal menyimpan. Periksa koneksi dan coba lagi.','Não foi possível salvar. Verifique a conexão e tente novamente.','Không lưu được. Hãy kiểm tra kết nối và thử lại.'],
+  invalid:['0.1〜600.0秒を、小数第1位まで入力してください。','Masukkan 0,1–600,0 detik, maks. satu desimal.','Digite de 0,1 a 600,0 s, com até uma casa decimal.','Nhập 0,1–600,0 giây, tối đa một chữ số thập phân.'],
+  noAudio:['音が出せないため、画面表示のみで動きます。','Audio tidak tersedia. Hanya tampilan visual.','Som indisponível. Apenas sinal visual.','Không có âm thanh. Chỉ hiển thị tín hiệu.'],
+  offscreen:['画面が非表示になったため停止しました。','Dihentikan karena layar tidak terlihat.','Parado porque a tela ficou oculta.','Đã dừng vì màn hình bị ẩn.'],
+  ready:['開始から1分後に確認できます。確認すると記録が自動で残ります。','Anda bisa mengonfirmasi setelah 1 menit. Hasilnya disimpan otomatis.','Confirme após 1 minuto. O resultado será salvo automaticamente.','Có thể xác nhận sau 1 phút. Kết quả sẽ tự động được lưu.'],
+  unsaved:['まだ記録されていません。記録せずに続けますか？','Catatan belum disimpan. Lanjut tanpa menyimpan?','Registro não salvo. Continuar sem salvar?','Chưa lưu. Tiếp tục mà không lưu?'],
+  date:['実施日時','Waktu pelaksanaan','Data e hora','Ngày giờ thực hiện'],
+  beats:['拍数','Jumlah ketukan','Batidas','Số nhịp'],
+  duration:['稼働（秒）','Durasi (detik)','Duração (s)','Thời gian (giây)'],
+  product:['品番・作業名（任意）','Kode produk / pekerjaan (opsional)','Produto / tarefa (opcional)','Mã hàng / công việc (không bắt buộc)'],
+  productCol:['品番・作業名','Produk / pekerjaan','Produto / tarefa','Mã hàng / công việc'],
+  note:['備考（任意）','Catatan (opsional)','Observação (opcional)','Ghi chú (không bắt buộc)'],
+  noteCol:['備考','Catatan','Observação','Ghi chú'],
+  history:['メトロノーム記録','Riwayat metronom','Histórico do metrônomo','Lịch sử đếm nhịp'],
+  loading:['記録を読み込み中…','Memuat catatan…','Carregando registros…','Đang tải bản ghi…'],
+  empty:['この月の記録はありません。','Belum ada catatan bulan ini.','Não há registros neste mês.','Không có bản ghi trong tháng này.'],
+  loadError:['記録を読み込めませんでした。通信を確認してください。','Gagal memuat catatan. Periksa koneksi.','Não foi possível carregar. Verifique a conexão.','Không tải được bản ghi. Hãy kiểm tra kết nối.'],
+  print:['印刷・PDF保存','Cetak / Simpan PDF','Imprimir / Salvar PDF','In / Lưu PDF'],
+  year:['対象年','Tahun','Ano','Năm'],month:['対象月','Bulan','Mês','Tháng'],
+  paper:['用紙サイズ','Ukuran kertas','Tamanho do papel','Khổ giấy'],
+  clear:['消す','Hapus','Limpar','Xóa']
+};
+function omLabel(lang,key){return OM_LABELS[key][Math.max(0,['ja','id','pt-BR','vi'].indexOf(lang))];}
+function omTenths(value){
+  const text=String(value??'').normalize('NFKC').trim().replace(',','.').replace(/^\./,'0.');
+  const match=/^(\d{1,3})(?:\.(\d?))?$/.exec(text);
+  if(!match)return null;
+  const n=Number(match[1])*10+Number(match[2]||0);
+  return n>=1&&n<=6000?n:null;
+}
+function omJst(at){return new Date(at+9*3600000).toISOString();}
+function omDate(at){return omJst(at).slice(0,19).replace('T',' ').replaceAll('-','/');}
+function omSeconds(n){return (n/10).toFixed(1);}
+function omRowData(r,lang){return [omDate(r.startedAt),omSeconds(r.tenths),String(r.beats),(r.elapsedMs/1000).toFixed(1),r.confirmation==='matched'?omLabel(lang,'checked'):'—',r.product||'—',r.note||'—'];}
+const omColumns=['date','interval','beats','duration','checkCol','productCol','noteCol'];
+function omProcessName(proc,lang){
+  return lang==='ja'?proc.ja:(lang==='id'?proc.id_:PROCESS_LABELS[proc.ja]?.[lang==='pt-BR'?0:1])||proc.ja;
+}
+
+function omPrint(records,proc,period,size,lang){
+  if(!records.length||document.querySelector('.outline-metro-print'))return;
+  const tr=key=>omLabel(lang,key);
+  const make=(tag,value)=>{const el=document.createElement(tag);if(value!=null)el.textContent=value;return el;};
+  const wrap=make('div');wrap.className='outline-metro-print';wrap.dataset.size=size==='a3'?'a3':'a4';
+  const page=make('section');page.className='outline-metro-sheet';
+  const table=make('table'),cols=make('colgroup'),thead=make('thead'),head=make('tr'),body=make('tbody');
+  const titleRow=make('tr'),titleCell=make('td');titleCell.className='outline-metro-print-title';titleCell.colSpan=omColumns.length;
+  titleCell.append(make('h1',tr('history')),make('p',omProcessName(proc,lang)+'　'+period+'　'+records.length));
+  titleRow.append(titleCell);thead.append(titleRow);
+  for(const n of [17,9,7,10,12,16,29]){const col=make('col');col.style.width=n+'%';cols.append(col);}
+  for(const k of omColumns){const th=make('th',tr(k));th.scope='col';head.append(th);}
+  for(const r of records){const row=make('tr');for(const v of omRowData(r,lang))row.append(make('td',v));body.append(row);}
+  thead.append(head);table.append(cols,thead,body);page.append(table);wrap.append(page);
+  document.body.append(wrap);document.body.classList.add('outline-metro-printing');
+  const cleanup=()=>{wrap.remove();document.body.classList.remove('outline-metro-printing');window.removeEventListener('afterprint',cleanup);};
+  window.addEventListener('afterprint',cleanup,{once:true});
+  try{window.print();}catch(e){cleanup();throw e;}
+}
+
+function OutlineMetroVisual({sample,animate}){
+  const el=useRef(null),fill=useRef(null),count=useRef(null);
+  useEffect(()=>{
+    let frame=0;
+    function paint(){
+      const m=sample.current();
+      if(el.current)el.current.dataset.beat=m.flash?'yes':'no';
+      if(fill.current)fill.current.style.transform='scaleX('+m.progress.toFixed(4)+')';
+      if(count.current&&count.current.textContent!==String(m.beats))count.current.textContent=String(m.beats);
+      if(animate)frame=requestAnimationFrame(paint);
+    }
+    paint();return()=>cancelAnimationFrame(frame);
+  },[sample,animate]);
+  return <div className="om-timing" ref={el} aria-hidden="true"><span className="om-disc"/><div className="om-bar"><div className="om-fill" ref={fill}/></div><span className="om-count" ref={count}>0</span></div>;
+}
+
+function OutlineMetronome({proc,user,productHint=''}){
+  const {lang}=useLang(),tr=k=>omLabel(lang,k);
+  const key='outline-metronome-v1:'+proc.id;
+  const [shown,setShown]=useState(''),[input,setInput]=useState(()=>{
+    try{const n=omTenths(localStorage.getItem(key));if(n!==null)return omSeconds(n);}catch(e){}
+    return '13.4';
+  });
+  const [sound,setSound]=useState(true),[working,setWorking]=useState(false),[starting,setStarting]=useState(false);
+  const [remaining,setRemaining]=useState(60),[saving,setSaving]=useState(false);
+  const [product,setProduct]=useState(productHint),[memo,setMemo]=useState('');
+  const [message,setMessage]=useState(''),[error,setError]=useState(false);
+  const [paper,setPaper]=useState('a4'),[period,setPeriod]=useState(()=>omJst(Date.now()).slice(0,7));
+  const [history,setHistory]=useState({period:'',rows:[],state:'loading'});
+  const dialog=useRef(null),trigger=useRef(null),secondsField=useRef(null),active=useRef(null),audio=useRef(null),pending=useRef(null),draft=useRef(null),savingRef=useRef(false);
+  const occupied=Boolean(shown);
+  useEffect(()=>{if(!occupied)return;outlineMetroOpen++;return()=>{outlineMetroOpen--;};},[occupied]);
+  useEffect(()=>{
+    const d=dialog.current;if(!d)return;
+    if(shown==='full'&&!d.open){d.showModal();d.querySelector('.om-header button')?.focus();}
+    else if(shown!=='full'&&d.open)d.close();
+  },[shown]);
+  useEffect(()=>{
+    if(!shown||!user?.uid)return;
+    const prefix=proc.id+'_'+period+'_';
+    return db.collection('outlineMetronomeRecords').orderBy(firebase.firestore.FieldPath.documentId())
+      .startAt(prefix).endAt(prefix+'\uf8ff').onSnapshot(snap=>{
+        const rows=snap.docs.map(d=>d.data()).filter(r=>r.procId===proc.id&&Number.isInteger(r.tenths)&&r.tenths>=1&&r.tenths<=6000
+          &&Number.isFinite(r.startedAt)&&r.startedAt>=0&&r.startedAt<4102444800000&&Number.isInteger(r.beats)&&r.beats>=0&&Number.isFinite(r.elapsedMs))
+          .sort((a,b)=>b.startedAt-a.startedAt);
+        setHistory({period,rows,state:'ready'});
+      },()=>setHistory({period,rows:[],state:'error'}));
+  },[occupied,period,proc.id,user?.uid]);
+  function stopAudio(m){
+    if(!m)return;
+    clearInterval(m.timer);
+    try{m.bus?.gain.setValueAtTime(0,m.ctx.currentTime);}catch(e){}
+    for(const tone of m.tones)try{tone.stop();}catch(e){}
+    try{m.bus?.disconnect();}catch(e){}
+  }
+  function getSample(){
+    const m=active.current;
+    if(!m)return {beats:draft.current?.beats??0,progress:0,flash:false};
+    const elapsed=m.clock()-m.beatZero;
+    if(elapsed<0)return {beats:0,progress:0,flash:false};
+    const phase=elapsed%m.step;
+    return {beats:1+Math.floor(elapsed/m.step),progress:phase/m.step,flash:m.tenths>=4&&phase<.14};
+  }
+  const sample=useRef(getSample);sample.current=getSample;
+  function clearDraft(){draft.current=null;setRemaining(60);}
+  function elapsedMs(m){return Math.max(0,Math.floor((m.clock()-m.beatZero)*1000));}
+  function updateRemaining(ms){setRemaining(Math.max(0,Math.ceil((60000-ms)/1000)));}
+  useEffect(()=>{
+    if(!working)return;
+    const timer=setInterval(()=>{if(active.current)updateRemaining(elapsedMs(active.current));},100);
+    return()=>clearInterval(timer);
+  },[working]);
+  function stop(reason=''){
+    pending.current=null;setStarting(false);
+    const m=active.current;if(!m)return draft.current;
+    const beats=getSample().beats;
+    const result={id:m.id,startedAt:m.startedAt,tenths:m.tenths,
+      elapsedMs:elapsedMs(m),beats};
+    active.current=null;stopAudio(m);setWorking(false);draft.current=result;
+    updateRemaining(result.elapsedMs);setError(false);setMessage(reason||(result.elapsedMs<60000?'short':''));
+    return result;
+  }
+  useEffect(()=>{
+    const onHide=()=>{if(document.hidden)stop('offscreen');},onPageHide=()=>stop('offscreen');
+    document.addEventListener('visibilitychange',onHide);window.addEventListener('pagehide',onPageHide);
+    return ()=>{
+      document.removeEventListener('visibilitychange',onHide);window.removeEventListener('pagehide',onPageHide);
+      pending.current=null;stopAudio(active.current);active.current=null;
+      try{audio.current?.close().catch(()=>{});}catch(e){}
+    };
+  },[]);
+  async function start(){
+    if(active.current||pending.current||savingRef.current)return;
+    const tenths=omTenths(input);
+    if(tenths===null){setError(true);setMessage('invalid');secondsField.current?.focus();return;}
+    if(draft.current?.elapsedMs>=60000&&!window.confirm(tr('unsaved')))return;
+    clearDraft();setMessage('');setError(false);
+    const token={};pending.current=token;setStarting(true);
+    let ctx=null;
+    if(sound){
+      try{
+        const Context=window.AudioContext||window.webkitAudioContext;
+        if(Context){audio.current??=new Context();ctx=audio.current;if(ctx.state!=='running')await Promise.race([ctx.resume(),new Promise(resolve=>setTimeout(resolve,1500))]);if(ctx.state!=='running')ctx=null;}
+      }catch(e){ctx=null;}
+    }
+    if(pending.current!==token)return;
+    pending.current=null;setStarting(false);
+    if(document.hidden)return;
+    const clock=ctx?()=>ctx.currentTime:()=>performance.now()/1000;
+    const startClock=clock(),beatZero=startClock+.06;
+    const m={ctx,clock,startClock,beatZero,step:tenths/10,tenths,nextIndex:0,tones:new Set(),startedAt:Date.now(),
+      id:db.collection('outlineMetronomeRecords').doc().id,bus:ctx?.createGain(),timer:0};
+    if(ctx){m.bus.gain.value=.24;m.bus.connect(ctx.destination);}
+    function schedule(){
+      const now=clock();
+      m.nextIndex=Math.max(m.nextIndex,Math.ceil((now-.012-m.beatZero)/m.step));
+      while(m.beatZero+m.nextIndex*m.step<now+.12){
+        const at=m.beatZero+m.nextIndex++*m.step;
+        if(at<now-.012)continue;
+        const osc=ctx.createOscillator(),gain=ctx.createGain();
+        osc.type='sine';osc.frequency.setValueAtTime(1340,at);osc.frequency.exponentialRampToValueAtTime(840,at+.03);
+        gain.gain.setValueAtTime(.001,at);gain.gain.exponentialRampToValueAtTime(.8,at+.006);
+        gain.gain.exponentialRampToValueAtTime(.001,at+.048);
+        osc.connect(gain);gain.connect(m.bus);m.tones.add(osc);
+        osc.onended=()=>{m.tones.delete(osc);osc.disconnect();gain.disconnect();};
+        osc.start(at);osc.stop(at+.05);
+      }
+    }
+    active.current=m;setWorking(true);setInput(omSeconds(tenths));
+    if(ctx){schedule();m.timer=setInterval(schedule,25);}
+    else if(sound)setMessage('noAudio');
+    try{localStorage.setItem(key,omSeconds(tenths));}catch(e){}
+  }
+  function close(){
+    if(savingRef.current)return;
+    if((active.current||draft.current?.elapsedMs>=60000)&&!window.confirm(tr('unsaved')))return;
+    stop();clearDraft();setShown('');setMessage('');setError(false);requestAnimationFrame(()=>trigger.current?.focus());
+  }
+  async function save(){
+    if(savingRef.current||!user?.uid)return;
+    const current=active.current;
+    if((current?elapsedMs(current):draft.current?.elapsedMs??0)<60000)return;
+    if(!navigator.onLine){setError(true);setMessage('saveError');return;}
+    const record=current?stop():draft.current;
+    if(!record||record.elapsedMs<60000)return;
+    savingRef.current=true;setSaving(true);setError(false);setMessage('');
+    try{
+      const month=omJst(record.startedAt).slice(0,7);
+      const id=proc.id+'_'+month+'_'+record.id;
+      const data={...record,procId:proc.id,product:product.trim().slice(0,60),note:memo.trim().slice(0,100),
+        confirmation:'matched',confirmedAt:Date.now(),savedAt:firebase.firestore.FieldValue.serverTimestamp()};
+      delete data.id;
+      let timeout;
+      try{await Promise.race([db.collection('outlineMetronomeRecords').doc(id).set(data),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('save timeout')),10000);})]);}
+      finally{clearTimeout(timeout);}
+      clearDraft();setPeriod(month);setMessage('saved');
+    }catch(e){setError(true);setMessage('saveError');}
+    finally{savingRef.current=false;setSaving(false);}
+  }
+  function keypad(k){
+    setInput(v=>k==='⌫'?v.slice(0,-1):k==='C'?'':(v+k).slice(0,5));
+  }
+  const locked=working||starting||saving;
+  const canConfirm=remaining===0&&!starting&&!saving&&(working||draft.current?.elapsedMs>=60000);
+  const entries=history.period===period?history.rows:[];
+  const loadState=history.period===period?history.state:'loading';
+  const latestYear=Number(omJst(Date.now()).slice(0,4));
+  const periodYear=period.slice(0,4),periodMonth=period.slice(5);
+  const open=()=>{setShown('full');setProduct(productHint);setMemo('');};
+  return <>
+    {!occupied&&<button type="button" ref={trigger} className="outline-metro-trigger footer-button" onClick={open}>⏱ {tr('name')}</button>}
+    {shown==='dock'&&<div className="om-dock">
+      <div className="om-actions"><strong>{input} s</strong><button type="button" className="om-stop" disabled={!working&&!starting} onClick={()=>stop()}>{tr('stop')}</button><button type="button" onClick={()=>setShown('full')}>{tr('expand')}</button></div>
+      <OutlineMetroVisual sample={sample} animate={working}/>
+      <div className="om-dock-check"><small>{tr('remaining')}: <strong>{remaining}</strong></small>
+        <button type="button" className="om-primary" disabled={!canConfirm} onClick={save}>{tr(saving?'saving':'match')}</button></div>
+      {message&&<small className="om-dock-message" role={error?'alert':'status'}>{tr(message)}</small>}
+    </div>}
+    {occupied&&<dialog className="outline-metro-dialog" ref={dialog} aria-label={tr('name')} onCancel={e=>{e.preventDefault();close();}}>
+      <header className="om-header"><h2>{tr('name')}　{proc.no} {omProcessName(proc,lang)}</h2><div className="om-actions">
+        <button type="button" disabled={saving} onClick={()=>setShown('dock')}>{tr('mini')}</button><button type="button" disabled={saving} onClick={close}>{tr('close')}</button>
+      </div></header>
+      <div className="om-body">
+        <p className="om-instruction">{tr('instruction')}</p>
+        <div className="om-controls">
+          <div>
+            <div className="om-actions"><label className="om-input">{tr('interval')}<input className="om-seconds" ref={secondsField} type="text" inputMode="none" maxLength={5} value={input} onChange={e=>setInput(e.target.value)} disabled={locked}/></label>
+              <label><input type="checkbox" checked={sound} onChange={e=>setSound(e.target.checked)} disabled={locked}/> {tr('sound')}</label>
+            </div>
+            <OutlineMetroVisual sample={sample} animate={working&&shown==='full'}/>
+            <div className="om-actions"><button type="button" className="om-primary" onClick={start} disabled={locked}>{tr('start')}</button>
+              <button type="button" className="om-stop" onClick={()=>stop()} disabled={!working&&!starting}>{tr('stop')}</button>
+              <span className="om-remaining">{tr('remaining')}: <strong>{remaining}</strong></span>
+            </div>
+          </div>
+          <div className="om-pad">
+            {'789456123.0⌫C'.split('').map(k=><button type="button" key={k} disabled={locked} aria-label={k==='C'?tr('clear'):undefined} onClick={()=>keypad(k)}>{k}</button>)}
+          </div>
+        </div>
+        <div>
+          <div className="om-actions"><button type="button" className="om-primary" disabled={!canConfirm} onClick={save}>{tr(saving?'saving':'match')}</button>
+            <small className={'om-message'+(error?' om-error':'')} role={error?'alert':'status'}>{message?tr(message):tr(canConfirm?'adjust':'ready')}</small>
+          </div>
+          <div className="om-meta"><label className="om-input">{tr('product')}<input maxLength={60} disabled={saving} value={product} onChange={e=>setProduct(e.target.value)}/></label>
+            <label className="om-input">{tr('note')}<input maxLength={100} disabled={saving} value={memo} onChange={e=>setMemo(e.target.value)}/></label></div>
+        </div>
+        <section className="om-records">
+          <h3>{tr('history')}</h3>
+          <div className="om-months">
+            <label className="om-input">{tr('year')}<select value={periodYear} onChange={e=>setPeriod(e.target.value+'-'+periodMonth)}>
+              {Array.from({length:latestYear-2018},(_,i)=>latestYear+1-i).map(y=><option key={y}>{y}</option>)}</select></label>
+            <label className="om-input">{tr('month')}<select value={periodMonth} onChange={e=>setPeriod(periodYear+'-'+e.target.value)}>
+              {Array.from({length:12},(_,i)=>String(i+1).padStart(2,'0')).map(m=><option key={m}>{m}</option>)}</select></label>
+            <label className="om-input">{tr('paper')}<select value={paper} onChange={e=>setPaper(e.target.value)}><option value="a4">A4</option><option value="a3">A3</option></select></label>
+            <button type="button" onClick={()=>omPrint(entries,proc,period,paper,lang)} disabled={!entries.length}>{tr('print')}</button>
+          </div>
+          {entries.length>0?<div className="om-scroll"><table className="om-log"><thead><tr>{omColumns.map(k=><th scope="col" key={k}>{tr(k)}</th>)}</tr></thead>
+            <tbody>{entries.map((r,i)=><tr key={r.startedAt+'_'+i}>{omRowData(r,lang).map((val,j)=><td key={j}>{val}</td>)}</tr>)}</tbody>
+          </table></div>:<p role={loadState==='error'?'alert':'status'}>{tr(loadState==='ready'?'empty':loadState==='error'?'loadError':'loading')}</p>}
+        </section>
+      </div>
+    </dialog>}
+  </>;
+}
+
 function WorkPlanScreen({
   proc,
   planWorkerId,
@@ -8629,6 +8995,7 @@ function WorkPlanScreen({
       flexWrap: 'wrap',
       justifyContent: 'flex-end'
     }}>
+          {OUTLINE_METRO_PROCESSES.has(proc.id)&&<OutlineMetronome key={proc.id} proc={proc} user={user}/>}
           <BiText value={[...(QR_ENABLED ? [['▦ ' + t('QR照合'), onQR]] : []), ['🔍 ' + t('製品検索'), onSearch], ['📅 ' + t('スケジュール編集'), onPlanner], ['📋 ' + t('履歴'), onHistory], ['📊 ' + t('評価'), onAnalytics], ['✉ ' + messageText(lang,'comments'), onMessages], ['⚙ ' + t('マスター'), onMaster], ['⇥ ' + t('ログアウト'), onLogout]].map(([lb, fn]) => <button key={lb} onClick={fn} style={{
         minHeight: 44,
         padding: '0 14px',
@@ -10542,7 +10909,7 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
           </>} />
         </QrDialog>}
         {showOperationHelp&&<WorkOperationHelp needsQr={needsQr} onClose={()=>setShowOperationHelp(false)}/>}
-<FooterBar left={<><FBtn onClick={onExit}>‹ <BiText value={b('計画表')} /></FBtn><WorkerMessageHistoryButton key={log.workerId||''} workerId={log.workerId} workerName={log.workerName}/></>} right={!individual?.freeText&&<FBtn onClick={() => onInfo(log.hinban)}>ℹ <BiText value={t('製品情報を見る')} /></FBtn>} />
+<FooterBar left={<><FBtn onClick={onExit}>‹ <BiText value={b('計画表')} /></FBtn><WorkerMessageHistoryButton key={log.workerId||''} workerId={log.workerId} workerName={log.workerName}/></>} right={<>{OUTLINE_METRO_PROCESSES.has(proc.id)&&<OutlineMetronome key={proc.id} proc={proc} user={user} productHint={(isTask?log.taskName:log.hinban)||log.taskName||''}/>}{!individual?.freeText&&<FBtn onClick={() => onInfo(log.hinban)}>ℹ <BiText value={t('製品情報を見る')} /></FBtn>}</>} />
       <BiText value={anom && <AnomalyModal onClose={() => setAnom(false)} onSave={async (c) => {
       await addAnom(c);
       setAnom(false);
@@ -12575,7 +12942,7 @@ function App() {
     const activity=()=>{lastActivity=Date.now();activityCount++;};
     const safeView=()=>{
       const {view,adminRequest,scanHome}=updateContext.current;
-      if(adminRequest||scanHome||biDialog||outlineChangeoverSaving||workerMessageWrites||workerMessageHistoryViews||restWrites.current||workInThisTab.current.size)return false;
+      if(adminRequest||scanHome||biDialog||outlineChangeoverSaving||workerMessageWrites||workerMessageHistoryViews||outlineMetroOpen||restWrites.current||workInThisTab.current.size)return false;
       return view.name==='proc'||(view.name==='work'&&outlinePlanUpdateSafe);
     };
     const allowed=manual=>{
