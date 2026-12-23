@@ -2217,6 +2217,8 @@ const INDIVIDUAL_LABELS = {
   '残り箱数':['Sisa kotak','Caixas restantes','Số thùng còn lại'],
   '残り箱数（任意）':['Sisa kotak (opsional)','Caixas restantes (opcional)','Số thùng còn lại (không bắt buộc)'],
   '1箱工数（分）':['Waktu per kotak (menit)','Tempo por caixa (min)','Thời gian mỗi thùng (phút)'],
+  '担当者別の休憩設定':['Pengaturan istirahat per petugas','Configuração de pausas por operador','Cài đặt giờ nghỉ theo người phụ trách'],
+  '新しい個別指示に反映します。すべて空欄で保存すると工程の共通休憩に戻ります。':['Berlaku untuk instruksi individual baru. Simpan semua kolom kosong untuk kembali ke jadwal istirahat proses.','Aplica-se a novas instruções individuais. Salve tudo em branco para voltar às pausas do processo.','Áp dụng cho chỉ thị cá nhân mới. Lưu tất cả ô trống để dùng lại giờ nghỉ chung của công đoạn.'],
   '本人の休憩開始時刻':['Jam mulai istirahat petugas','Início das pausas do operador','Giờ bắt đầu nghỉ của người làm'],
   '午前休憩（10分）':['Istirahat pagi (10 menit)','Pausa da manhã (10 min)','Nghỉ buổi sáng (10 phút)'],
   '昼休憩（60分）':['Istirahat siang (60 menit)','Pausa para almoço (60 min)','Nghỉ trưa (60 phút)'],
@@ -7213,6 +7215,21 @@ function workPlanTimeline(orders, procId, date, settings) {
 
 const INDIVIDUAL_BREAK_MINS = [10, 60, 10];
 const INDIVIDUAL_BREAK_STARTS = ['', '', ''];
+function workerBreakSetting(settings, workerId) {
+  const map = settings?.workerBreakStarts;
+  const times = workerId && map && Object.prototype.hasOwnProperty.call(map, workerId) ? map[workerId] : null;
+  return Array.isArray(times) && times.length === 3 && times.some(Boolean) && validWorkerBreakStarts(times) ? times : null;
+}
+function validWorkerBreakStarts(times) {
+  let until = 0;
+  return times.every((time,i)=>{
+    if (time === '') return true;
+    const from = instructionMinute(time);
+    if (from === null || from < until || from + INDIVIDUAL_BREAK_MINS[i] > 1440) return false;
+    until = from + INDIVIDUAL_BREAK_MINS[i];
+    return true;
+  });
+}
 function supportsIndividualPlan(procId) {
   return procId === 'p1' || procId === 'p2';
 }
@@ -9156,6 +9173,51 @@ function WorkPlanScreen({
 function IndividualField({label, children}) {
   return <label className="individual-field"><BiText value={label}/>{children}</label>;
 }
+function WorkerBreakSettings({proc, settings, workers, onClose}) {
+  const [workerId, setWorkerId] = useState('');
+  const [edited, setEdited] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const pending = useRef(false);
+  const times = edited ?? workerBreakSetting(settings, workerId) ?? INDIVIDUAL_BREAK_STARTS;
+  const people = Object.values(workers).filter(w=>w.name?.trim()).sort((a,b)=>(a.order||0)-(b.order||0));
+  async function save() {
+    if (pending.current || !people.some(w=>w.id===workerId)) return;
+    if (!validWorkerBreakStarts(times)) return setError('休憩の順番と時刻を確認してください。');
+    pending.current = true;
+    setBusy(true);
+    setError('');
+    try {
+      await db.collection('procSettings').doc(proc.id).set({
+        workerBreakStarts: {[workerId]: times.some(Boolean) ? times : null}
+      }, {mergeFields:[new firebase.firestore.FieldPath('workerBreakStarts', workerId)]});
+      onClose();
+    } catch (e) {
+      setError('保存に失敗: ' + e.message);
+    } finally {
+      pending.current = false;
+      setBusy(false);
+    }
+  }
+  return <section id="worker-break-settings" className="individual-card individual-editor">
+    <div className="individual-header"><strong><BiText value="担当者別の休憩設定"/></strong><button type="button" disabled={busy} onClick={onClose}><BiText value="閉じる"/></button></div>
+    <IndividualField label="担当者"><LocalizedSelect value={workerId} disabled={busy} onChange={e=>{setWorkerId(e.target.value);setEdited(null);setError('');}}>
+      <LocalizedOption value="">担当者を選択</LocalizedOption>
+      {people.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
+    </LocalizedSelect></IndividualField>
+    {workerId&&<>
+      <small><BiText value="新しい個別指示に反映します。すべて空欄で保存すると工程の共通休憩に戻ります。"/></small>
+      <div className="individual-grid">
+      {INDIVIDUAL_BREAK_MINS.map((duration,i)=><IndividualField key={i} label={['午前休憩（10分）','昼休憩（60分）','午後休憩（10分）'][i]}>
+        <LocalizedInput type="time" value={times[i]} disabled={busy} onChange={e=>setEdited(times.map((time,j)=>j===i?e.target.value:time))}/>
+        {times[i]&&<small>{times[i]}〜{min2hm(hm2min(times[i])+duration)}</small>}
+      </IndividualField>)}
+      </div>
+      {error&&<p role="alert" className="individual-error">{error}</p>}
+      <button type="button" className="individual-primary" disabled={busy} onClick={save}><BiText value={busy?'保存中…':'保存する'}/></button>
+    </>}
+  </section>;
+}
 function IndividualInstructionEditor({existing, date, proc, settings, master, workers, orders, nextOrder, user, onClose, onSaved, onDraftRest, gap}) {
   const {lang} = useLang();
   const current = orders[existing?.id] || existing;
@@ -9170,7 +9232,9 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
   const [from,setFrom] = useState(saved?.from || gap?.from || settings?.startTime || DEFAULT_SETTINGS.startTime);
   const [to,setTo] = useState(saved?.to || gap?.to || '');
   const [kosu,setKosu] = useState(existing?.kosu || '');
-  const [breakStarts,setBreakStarts] = useState(saved?.breakStarts || gap?.breakStarts || INDIVIDUAL_BREAK_STARTS);
+  const [editedBreakStarts,setBreakStarts] = useState(null);
+  const breakStarts = editedBreakStarts ?? saved?.breakStarts ?? (gap?.workerId===workerId ? gap?.breakStarts : null) ??
+    (proc.id==='p2' ? workerBreakSetting(settings,workerId) : null) ?? INDIVIDUAL_BREAK_STARTS;
   useEffect(()=>{onDraftRest?.({id:existing?.id,date:instructionDate,workerId,breakStarts});},[instructionDate,workerId,breakStarts,existing?.id]);
   const [remaining,setRemaining] = useState('');
   const [quantityChanged,setQuantityChanged] = useState(false);
@@ -9238,7 +9302,7 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
       setBusy(false);
     }
   }
-  const editRest = (i,value) => setBreakStarts(values=>values.map((time,j)=>j===i?value:time));
+  const editRest = (i,value) => setBreakStarts(INDIVIDUAL_BREAK_MINS.map((_,j)=>j===i?value:(breakStarts[j]||'')));
   function canStartRestAtFinish(i, duration) {
     if (preview?.finish == null || preview.finish+duration>1440 || preview.finish===1440) return false;
     const earlier=breakStarts.slice(0,i).map((value,j)=>instructionMinute(value)===null ? 0 : hm2min(value)+INDIVIDUAL_BREAK_MINS[j]);
@@ -9262,7 +9326,7 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
       <IndividualField label="日付"><LocalizedInput type="date" value={instructionDate} disabled={assigned||busy} onChange={e=>setInstructionDate(e.target.value)}/>
         {assigned&&<small><BiText value="作業開始後は日付を変更できません。"/></small>}
       </IndividualField>
-      <IndividualField label="担当者"><LocalizedSelect value={workerId} disabled={assigned} onChange={e=>setWorkerId(e.target.value)}>
+      <IndividualField label="担当者"><LocalizedSelect value={workerId} disabled={assigned||busy} onChange={e=>{setWorkerId(e.target.value);if(proc.id==='p2'&&!existing)setBreakStarts(null);}}>
         <LocalizedOption value="">担当者を選択</LocalizedOption>
         {people.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
       </LocalizedSelect></IndividualField>
@@ -9348,6 +9412,7 @@ function SchedulePlanner({
   const [addTask, setAddTask] = useState('');
   const [addDur, setAddDur] = useState('');
   const [shiftOpen, setShiftOpen] = useState(false);
+  const [workerBreakOpen,setWorkerBreakOpen] = useState(false);
   const [individualEditor, setIndividualEditor] = useState(null);
   const [regularEdit,setRegularEdit]=useState(null);
   const [regularValue,setRegularValue]=useState('');
@@ -9743,6 +9808,8 @@ function SchedulePlanner({
           whiteSpace: 'normal'
         }}>⏰ <BiText value={t('始業・休憩設定')} /></button>
         </div>
+        {proc.id==='p2'&&<button type="button" onClick={()=>{setWorkerBreakOpen(true);requestAnimationFrame(()=>document.getElementById('worker-break-settings')?.scrollIntoView({block:'start'}));}}><BiText value="担当者別の休憩設定"/></button>}
+        {workerBreakOpen&&proc.id==='p2'&&<WorkerBreakSettings proc={proc} settings={settings} workers={workers} onClose={()=>setWorkerBreakOpen(false)}/>}
         <LineSupportSchedule key={proc.id+'-'+date} proc={proc} date={date} settings={settings} onEditBreaks={()=>setShiftOpen(true)}/>
         {!individualEditor&&gaps.map(g=><div key={g.workerId+g.from} style={{padding:10,margin:'8px 0',border:'1px solid #d6a64c',borderRadius:8}}><strong>{g.name}　{g.from}〜{g.to}</strong>　<BiText value="空き時間があります。作業を追加してください。"/> <button type="button" onClick={()=>{setIndividualEditor({gap:g});requestAnimationFrame(()=>document.getElementById('individual-instruction-editor')?.scrollIntoView({block:'start'}));}}><BiText value="作業を追加"/></button></div>)}
         {regularEdit&&<section className="individual-card individual-editor">
