@@ -8476,20 +8476,23 @@ function OutlineMetronome({proc,user,productHint='',startCheck=null,dailyCheck=f
     const startClock=clock(),beatZero=startClock+.06;
     const m={ctx,clock,startClock,beatZero,step:tenths/10,tenths,nextIndex:0,tones:new Set(),startedAt:Date.now(),
       id:db.collection('outlineMetronomeRecords').doc().id,bus:ctx?.createGain(),timer:0};
-    if(ctx){m.bus.gain.value=.24;m.bus.connect(ctx.destination);}
+    if(ctx){m.bus.gain.value=.56;m.bus.connect(ctx.destination);}
     function schedule(){
       const now=clock();
       m.nextIndex=Math.max(m.nextIndex,Math.ceil((now-.012-m.beatZero)/m.step));
       while(m.beatZero+m.nextIndex*m.step<now+.12){
         const at=m.beatZero+m.nextIndex++*m.step;
         if(at<now-.012)continue;
-        const osc=ctx.createOscillator(),gain=ctx.createGain();
-        osc.type='sine';osc.frequency.setValueAtTime(1340,at);osc.frequency.exponentialRampToValueAtTime(840,at+.03);
-        gain.gain.setValueAtTime(.001,at);gain.gain.exponentialRampToValueAtTime(.8,at+.006);
-        gain.gain.exponentialRampToValueAtTime(.001,at+.048);
-        osc.connect(gain);gain.connect(m.bus);m.tones.add(osc);
-        osc.onended=()=>{m.tones.delete(osc);osc.disconnect();gain.disconnect();};
-        osc.start(at);osc.stop(at+.05);
+        // Sound 04: both notes are one beat, completed within the 0.1 s minimum interval.
+        for(const [offset,hz,length,level] of [[0,1520,.040,.83],[.043,2330,.045,1]]){
+          const when=at+offset,osc=ctx.createOscillator(),gain=ctx.createGain();
+          osc.type='sine';osc.frequency.value=hz;
+          gain.gain.setValueAtTime(0,when);gain.gain.linearRampToValueAtTime(level,when+.003);
+          gain.gain.setValueAtTime(level,when+length-.012);gain.gain.linearRampToValueAtTime(0,when+length);
+          osc.connect(gain);gain.connect(m.bus);m.tones.add(osc);
+          osc.onended=()=>{m.tones.delete(osc);osc.disconnect();gain.disconnect();};
+          osc.start(when);osc.stop(when+length);
+        }
       }
     }
     active.current=m;setWorking(true);setInput(omSeconds(tenths));
