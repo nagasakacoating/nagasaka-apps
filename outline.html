@@ -907,7 +907,7 @@ function ordersWithMasterKosu(orders, master) {
   return Object.fromEntries(Object.entries(orders).map(([id,order])=>[id,withMasterKosu(order,master)]));
 }
 
-async function startWorkOrder({order,hinban,procId,payload,metroRecordId}){
+async function startWorkOrder({order,hinban,procId,payload,metroRecordId,metroEarlierOrderId}){
   const isTask=order.kind==='task';
   const ref=db.collection('workOrders').doc(order.id);
   const guardRef=db.collection('kanbanSettings').doc('runtime');
@@ -935,11 +935,29 @@ async function startWorkOrder({order,hinban,procId,payload,metroRecordId}){
       {kosu:Number(withMasterKosu(current,{[hinban]:ms.data()}).kosu)||0} : {};
     let metroPatch={};
     if(procId===OUTLINE_METRO_REQUIRED_PROCESS){
-      if(!/^p7_20\d{2}-\d{2}_[A-Za-z0-9_-]{1,64}$/.test(metroRecordId||''))throw new Error(OM_LABELS.startRequired[0]);
-      const checkSnap=await tx.get(db.collection('outlineMetronomeRecords').doc(metroRecordId));
-      const check=checkSnap.exists&&checkSnap.data();
-      if(!omMatchesStart(check,omStartScope({...current,id:order.id},worker.id)))throw new Error(OM_LABELS.startRequired[0]);
-      metroPatch={metronomeStart:{recordId:metroRecordId,confirmedAt:check.confirmedAt,tenths:check.tenths}};
+      const day=omJst(payload.startAt).slice(0,10),dailyRef=omDailyRef(day);
+      const daySnap=await tx.get(dailyRef);
+      let daily=daySnap.exists&&daySnap.data();
+      if(!omValidDaily(daily,day)){
+        const earlier=typeof metroEarlierOrderId==='string'&&metroEarlierOrderId!==order.id&&!metroEarlierOrderId.includes('/')
+          &&metroEarlierOrderId?await tx.get(db.collection('workOrders').doc(metroEarlierOrderId)):null;
+        if(earlier?.exists&&omEarlierStart(earlier.data(),day)){
+          const started=earlier.data();
+          daily={day,procId,mode:'earlier-start',firstOrderId:earlier.id,firstStartedAt:started.startAt};
+        }else{
+          // Adopt a valid check saved by the previous version before its unstarted order is opened again.
+          if(day!==OUTLINE_METRO_DAILY_CUTOVER||!omRecordId(metroRecordId))throw new Error(OM_LABELS.startRequired[0]);
+          const checkSnap=await tx.get(db.collection('outlineMetronomeRecords').doc(metroRecordId));
+          const check=checkSnap.exists&&checkSnap.data();
+          if(!omMatchesStart(check,omStartScope({...current,id:order.id},worker.id),day))throw new Error(OM_LABELS.startRequired[0]);
+          daily={day,procId,mode:'confirmed',recordId:metroRecordId,confirmedAt:check.confirmedAt,tenths:check.tenths};
+        }
+        if(daily.firstOrderId)tx.set(dailyRef,daily);
+      }
+      if(!daily.firstOrderId){
+        tx.set(dailyRef,{...daily,firstOrderId:order.id,firstStartedAt:payload.startAt});
+        if(daily.mode==='confirmed')metroPatch={metronomeStart:{recordId:daily.recordId,confirmedAt:daily.confirmedAt,tenths:daily.tenths}};
+      }
     }
     tx.update(ref,{...payload,...standard,...metroPatch,lossAccountingVersion:2,restReviewPending:true,workerId:worker.id,workerName:worker.name,...(usesQr?{qrMode:'kanban-v1'}:{})});
   });
@@ -8206,6 +8224,7 @@ function PlanBreakTarget({target, compact=false}) {
 /* メトロノーム: 作業指示・実績には書き込まず、保存ボタンで工程別履歴へ記録。 */
 const OUTLINE_METRO_PROCESSES=new Set(['p1','p2','p3','p4','p6','p7','p8']);
 const OUTLINE_METRO_REQUIRED_PROCESS='p7';
+const OUTLINE_METRO_DAILY_CUTOVER='2026-12-23';
 let outlineMetroOpen=0;
 const OM_LABELS={
   name:['メトロノーム','Metronom','Metrônomo','Máy đếm nhịp'],
@@ -8243,7 +8262,9 @@ const OM_LABELS={
   year:['対象年','Tahun','Ano','Năm'],month:['対象月','Bulan','Mês','Tháng'],
   paper:['用紙サイズ','Ukuran kertas','Tamanho do papel','Khổ giấy'],
   clear:['消す','Hapus','Limpar','Xóa'],
-  startRequired:['作業開始前に、この作業のメトロノーム確認を行ってください。','Lakukan pengecekan metronom untuk pekerjaan ini sebelum mulai.','Faça a verificação do metrônomo desta tarefa antes de iniciar.','Hãy kiểm tra nhịp cho công việc này trước khi bắt đầu.'],
+  startRequired:['今日の最初の作業開始前に、メトロノーム確認を行ってください。','Cek metronom sebelum pekerjaan pertama hari ini.','Verifique o metrônomo antes da primeira tarefa de hoje.','Hãy kiểm tra nhịp trước công việc đầu tiên hôm nay.'],
+  dayMatched:['本日のメトロノーム確認済み。次の作業からは確認不要です。','Metronom hari ini sudah dicek. Tidak perlu mengulang untuk tugas berikutnya.','Metrônomo de hoje confirmado. Não é necessário repetir nas próximas tarefas.','Đã xác nhận nhịp hôm nay. Không cần lặp lại cho các công việc tiếp theo.'],
+  dayInProgress:['本日の初回作業は開始済みです。確認は不要です。','Pekerjaan pertama hari ini sudah dimulai. Tidak perlu mengecek lagi.','A primeira tarefa de hoje já começou. Não é preciso verificar novamente.','Công việc đầu tiên hôm nay đã bắt đầu. Không cần kiểm tra lại.'],
   startMatched:['この作業のメトロノーム確認済み','Metronom sudah dicek untuk pekerjaan ini','Metrônomo desta tarefa confirmado','Đã xác nhận nhịp cho công việc này'],
   startChecking:['メトロノームの確認記録を読み込み中…','Memuat pengecekan metronom…','Carregando verificação do metrônomo…','Đang tải xác nhận nhịp…'],
   startWorker:['メトロノーム確認の前に担当者を選択してください。','Pilih petugas sebelum mengecek metronom.','Escolha o operador antes de verificar o metrônomo.','Chọn người phụ trách trước khi kiểm tra nhịp.']
@@ -8253,16 +8274,44 @@ function omStartScope(order,workerId){
   if(order.procId!==OUTLINE_METRO_REQUIRED_PROCESS||!workerId||!order.id)return null;
   return {orderId:order.id,workerId,signature:JSON.stringify([order.date||'',order.kind||'',order.hinban||'',order.taskName||'',!!order.individualPlan?.freeText])};
 }
-function omMatchesStart(record,scope){
+function omRecordId(id){return /^p7_20\d{2}-\d{2}_[A-Za-z0-9_-]{1,64}$/.test(id||'');}
+function omDailyRef(day){return db.collection('outlineMetronomeDaily').doc(OUTLINE_METRO_REQUIRED_PROCESS+'_'+day);}
+function omValidDaily(data,day){
+  if(data?.procId!==OUTLINE_METRO_REQUIRED_PROCESS||data?.day!==day)return false;
+  if(data.mode==='earlier-start')return !!data.firstOrderId&&Number.isFinite(data.firstStartedAt)&&omJst(data.firstStartedAt).slice(0,10)===day;
+  return data.mode==='confirmed'&&omRecordId(data.recordId)&&Number.isFinite(data.confirmedAt)&&omJst(data.confirmedAt).slice(0,10)===day
+    &&Number.isInteger(data.tenths)&&data.tenths>=1&&data.tenths<=6000;
+}
+function omEarlierStart(order,day){
+  return order?.procId===OUTLINE_METRO_REQUIRED_PROCESS&&['running','paused','done','archived'].includes(order.status)
+    &&Number.isFinite(order.startAt)&&order.startAt>0&&omJst(order.startAt).slice(0,10)===day
+    &&(day===OUTLINE_METRO_DAILY_CUTOVER||!!order.metronomeStart?.recordId);
+}
+function useOutlineMetroDaily(day){
+  const [state,setState]=useState({day:'',status:'loading',record:null});
+  useEffect(()=>{
+    if(!day)return;
+    let active=true;
+    const stop=omDailyRef(day).onSnapshot({includeMetadataChanges:true},snap=>{
+      if(!active)return;
+      const online=!snap.metadata?.fromCache&&!snap.metadata?.hasPendingWrites;
+      const data=online&&snap.exists?snap.data():null;
+      setState({day,status:online?'ready':'loading',record:omValidDaily(data,day)?data:null});
+    },()=>{if(active)setState({day,status:'error',record:null});});
+    return()=>{active=false;stop();};
+  },[day]);
+  return state.day===day?state:{day,status:'loading',record:null};
+}
+function omMatchesStart(record,scope,day){
   return !!scope&&record?.procId===OUTLINE_METRO_REQUIRED_PROCESS&&record?.confirmation==='matched'
     &&record.startOrderId===scope.orderId&&record.startWorkerId===scope.workerId&&record.startSignature===scope.signature
     &&Number.isSafeInteger(record.elapsedMs)&&record.elapsedMs>=60000
     &&Number.isSafeInteger(record.tenths)&&record.tenths>=1&&record.tenths<=6000
-    &&Number.isFinite(record.confirmedAt)&&!!record.savedAt;
+    &&Number.isFinite(record.confirmedAt)&&(!day||omJst(record.confirmedAt).slice(0,10)===day)&&!!record.savedAt;
 }
-function useOutlineMetroStartCheck(scope){
+function useOutlineMetroStartCheck(scope,day){
   const orderId=scope?.orderId||'',workerId=scope?.workerId||'',signature=scope?.signature||'';
-  const key=scope?JSON.stringify([orderId,workerId,signature]):'';
+  const key=scope?JSON.stringify([orderId,workerId,signature,day]):'';
   const [state,setState]=useState({key:'',id:'',status:'loading'});
   useEffect(()=>{
     if(!key)return;
@@ -8271,12 +8320,12 @@ function useOutlineMetroStartCheck(scope){
       .onSnapshot({includeMetadataChanges:true},snap=>{
         if(!active)return;
         if(snap.metadata?.fromCache){setState({key,id:'',status:'loading'});return;}
-        const newest=snap.docs.filter(d=>!d.metadata?.hasPendingWrites&&omMatchesStart(d.data(),{orderId,workerId,signature}))
+        const newest=snap.docs.filter(d=>!d.metadata?.hasPendingWrites&&omMatchesStart(d.data(),{orderId,workerId,signature},day))
           .sort((a,b)=>b.data().confirmedAt-a.data().confirmedAt)[0];
         setState({key,id:newest?.id||'',status:'ready'});
       },()=>{if(active)setState({key,id:'',status:'error'});});
     return()=>{active=false;unwatch();};
-  },[key,orderId,workerId,signature]);
+  },[key,orderId,workerId,signature,day]);
   return state.key===key?state:{key,id:'',status:'loading'};
 }
 function omTenths(value){
@@ -8331,7 +8380,7 @@ function OutlineMetroVisual({sample,animate,view}){
   return <div className="om-timing" ref={el} aria-hidden="true"><span className="om-disc"/><div className="om-bar"><div className="om-fill" ref={fill}/></div><span className="om-count" ref={count}>0</span></div>;
 }
 
-function OutlineMetronome({proc,user,productHint='',startCheck=null}){
+function OutlineMetronome({proc,user,productHint='',startCheck=null,dailyCheck=false}){
   const {lang}=useLang(),tr=k=>omLabel(lang,k);
   const key='outline-metronome-v1:'+proc.id;
   const [shown,setShown]=useState(''),[input,setInput]=useState(()=>{
@@ -8469,8 +8518,17 @@ function OutlineMetronome({proc,user,productHint='',startCheck=null}){
         ...(startCheck?{startOrderId:startCheck.orderId,startWorkerId:startCheck.workerId,startSignature:startCheck.signature}:{})};
       delete data.id;
       let timeout;
-      try{await Promise.race([db.collection('outlineMetronomeRecords').doc(id).set(data),new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('save timeout')),10000);})]);}
-      finally{clearTimeout(timeout);}
+      const recordRef=db.collection('outlineMetronomeRecords').doc(id);
+      try{
+        const writing=dailyCheck&&proc.id===OUTLINE_METRO_REQUIRED_PROCESS?db.runTransaction(async tx=>{
+          const day=omJst(data.confirmedAt).slice(0,10),dayRef=omDailyRef(day);
+          const existing=await tx.get(dayRef);
+          if(existing.exists&&omValidDaily(existing.data(),day))return;
+          tx.set(recordRef,data);
+          tx.set(dayRef,{day,procId:proc.id,mode:'confirmed',recordId:id,confirmedAt:data.confirmedAt,tenths:data.tenths});
+        }):recordRef.set(data);
+        await Promise.race([writing,new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('save timeout')),10000);})]);
+      }finally{clearTimeout(timeout);}
       clearDraft();setPeriod(month);setMessage('saved');
     }catch(e){setError(true);setMessage('saveError');}
     finally{savingRef.current=false;setSaving(false);}
@@ -10016,15 +10074,20 @@ function WorkSheetScreen({
   const useWorker=workers?.[fixedWorkerId||workerId];
   const sheetChangeover=pendingChangeoverNotices(orders,proc.id,order.date,settings,noticeNow,useWorker?.id,order.id)[0];
   const metroRequired=proc.id===OUTLINE_METRO_REQUIRED_PROCESS;
+  const metroDay=metroRequired?omJst(noticeNow).slice(0,10):'';
+  const metroDaily=useOutlineMetroDaily(metroDay);
+  const metroEarlier=metroRequired&&!metroDaily.record?Object.values(orders||{}).filter(o=>omEarlierStart(o,metroDay))
+    .sort((a,b)=>a.startAt-b.startAt)[0]:null;
   const metroStartScope=omStartScope(order,useWorker?.id);
-  const metroCheck=useOutlineMetroStartCheck(metroStartScope);
-  const canStart=!!(useWorker?.name?.trim() && qrReady && (isTask || ack) && (!metroRequired||metroCheck.id));
+  const metroCheck=useOutlineMetroStartCheck(metroDay===OUTLINE_METRO_DAILY_CUTOVER&&!metroDaily.record&&!metroEarlier?metroStartScope:null,metroDay);
+  const metroReady=!!(metroDaily.record||metroEarlier||metroCheck.id);
+  const canStart=!!(useWorker?.name?.trim() && qrReady && (isTask || ack) && (!metroRequired||metroReady));
   async function start(){
     if(starting||!canStart)return;
     setStarting(true);
     try{
       const payload={status:'running',startAt:Date.now(),workerId:useWorker.id,...(isTask?{}:{kosu,capacity:cap})};
-      await startWorkOrder({order,hinban,procId:proc.id,payload,metroRecordId:metroCheck.id});
+      await startWorkOrder({order,hinban,procId:proc.id,payload,metroRecordId:metroCheck.id,metroEarlierOrderId:metroEarlier?.id});
       onStart(order.id);
     } catch (e) {
       showBiDialog('alert', workStartErrorMessage(e));
@@ -10203,9 +10266,13 @@ function WorkSheetScreen({
           </label>
           </>}
           <WorkerMessageInbox key={useWorker?.id||''} workerId={useWorker?.id} workerName={useWorker?.name} user={user} embedded/>
-          {metroRequired&&<section className={'om-start-gate'+(metroCheck.id?' is-confirmed':'')} aria-label={omLabel(lang,'name')}>
-            <p role="status">{omLabel(lang,!metroStartScope?'startWorker':metroCheck.id?'startMatched':metroCheck.status==='error'?'loadError':metroCheck.status==='loading'?'startChecking':'startRequired')}</p>
-            {metroStartScope&&<OutlineMetronome key={metroCheck.key} proc={proc} user={user} productHint={(isTask?order.taskName:hinban)||''} startCheck={metroStartScope}/>}
+          {metroRequired&&<section className={'om-start-gate'+(metroReady?' is-confirmed':'')} aria-label={omLabel(lang,'name')}>
+            <p role="status">{omLabel(lang,metroDaily.record?.mode==='confirmed'?'dayMatched':metroDaily.record||metroEarlier?'dayInProgress':
+              metroCheck.id?'startMatched':!metroStartScope?'startWorker':metroDaily.status==='error'?'loadError':
+              metroDaily.status==='loading'?'startChecking':'startRequired')}</p>
+            {metroStartScope&&!metroReady&&metroDaily.status==='ready'&&<OutlineMetronome
+              key={JSON.stringify([metroDay,metroStartScope.orderId,metroStartScope.workerId,metroStartScope.signature])}
+              proc={proc} user={user} productHint={(isTask?order.taskName:hinban)||''} startCheck={metroStartScope} dailyCheck/>}
           </section>}
           <button onClick={start} disabled={starting || !canStart} style={{
           minHeight: 74,
