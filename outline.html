@@ -619,7 +619,7 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .om-start-gate p{margin:0;flex:1 1 130px}
 .om-start-gate .outline-metro-trigger{min-height:42px;padding:5px 9px}
 
-.om-product-picker{margin:0 0 8px}.om-product-picker strong{overflow-wrap:anywhere}.om-product-search{width:min(100%,36rem);margin:5px 0;padding:9px;border:1px solid #aabbd4;border-radius:7px}.om-product-options{display:grid;max-height:9rem;overflow:auto;gap:3px}.om-product-options button{text-align:left;min-height:35px;overflow-wrap:anywhere}.om-preset-actions{margin:5px 0}.om-preset-actions small{color:#344e73}
+.om-work-rhythm{margin-inline-start:auto;display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;color:#344e73}.om-work-rhythm button{padding:4px 10px;min-height:33px;border:1px solid #9db1ca;border-radius:6px;background:#fff;color:#173a72}.om-product-picker{margin:0 0 8px}.om-product-picker strong{overflow-wrap:anywhere}.om-product-search{width:min(100%,36rem);margin:5px 0;padding:9px;border:1px solid #aabbd4;border-radius:7px}.om-product-options{display:grid;max-height:9rem;overflow:auto;gap:3px}.om-product-options button{text-align:left;min-height:35px;overflow-wrap:anywhere}.om-preset-actions{margin:5px 0}.om-preset-actions small{color:#344e73}
 .outline-metro-dialog{width:min(900px,calc(100vw - 18px));max-height:calc(100dvh - 18px);margin:auto;border:1px solid #9db1c9;border-radius:14px;padding:0;color:#173455;background:#f8fafc;box-shadow:0 16px 70px #08224177;overscroll-behavior:contain}
 .outline-metro-dialog::backdrop{background:#142b46aa}
 .outline-metro-dialog [hidden]{display:none!important}
@@ -8413,6 +8413,120 @@ function omProductLabel(master,id,lang){
   const m=master[id]||{};
   return Array.from(new Set([id,m.partNo,dv(m,'name',lang)||m.name].filter(Boolean))).join('　');
 }
+const OM_CONFIRM_GAIN=.56;
+const OM_WORK_GAIN=OM_CONFIRM_GAIN/2;
+const OM_WORK_AUDIO_EVENT='outline-work-rhythm';
+let omWorkContext=null;
+function omWorkAudioChanged(){window.dispatchEvent(new Event(OM_WORK_AUDIO_EVENT));}
+function omWorkProduct(order){
+  return order&&OUTLINE_METRO_PROCESSES.has(order.procId)&&order.kind!=='task'&&!order.individualPlan?.freeText&&typeof order.hinban==='string'?order.hinban:'';
+}
+function omPrepareWorkAudio(order){
+  if(!omWorkProduct(order))return;
+  try{
+    if(!omWorkContext||omWorkContext.state==='closed'){
+      const Context=window.AudioContext||window.webkitAudioContext;
+      if(!Context)return;
+      omWorkContext=new Context();
+      omWorkContext.addEventListener('statechange',omWorkAudioChanged);
+    }
+    if(omWorkContext.state!=='running')omWorkContext.resume().then(omWorkAudioChanged,omWorkAudioChanged);
+    else omWorkAudioChanged();
+  }catch(e){omWorkAudioChanged();}
+}
+function omPlayTone(m,at){
+  const {ctx}=m;
+  // Sound 04: both notes are one beat, completed within the 0.1 s minimum interval.
+  for(const [offset,hz,length,level] of [[0,1520,.040,.83],[.043,2330,.045,1]]){
+    const when=at+offset,osc=ctx.createOscillator(),gain=ctx.createGain();
+    osc.type='sine';osc.frequency.value=hz;
+    gain.gain.setValueAtTime(0,when);gain.gain.linearRampToValueAtTime(level,when+.003);
+    gain.gain.setValueAtTime(level,when+length-.012);gain.gain.linearRampToValueAtTime(0,when+length);
+    osc.connect(gain);gain.connect(m.bus);m.tones.add(osc);
+    osc.onended=()=>{m.tones.delete(osc);osc.disconnect();gain.disconnect();};
+    osc.start(when);osc.stop(when+length);
+  }
+}
+const OM_WORK_TEXT={
+  label:['作業リズム','Ritme kerja','Ritmo de trabalho','Nhịp làm việc'],
+  half:['半音量','Setengah volume','Meio volume','Nửa âm lượng'],
+  off:['消音','Bisukan','Silenciar','Tắt tiếng'],
+  on:['音を出す','Bunyikan','Ativar som','Bật âm thanh'],
+  loading:['読み込み中…','Memuat…','Carregando…','Đang tải…'],
+  unavailable:['登録秒数を確認できません','Detik tersimpan tidak dapat diperiksa','Não foi possível verificar o ritmo salvo','Không thể kiểm tra nhịp đã lưu'],
+  unset:['秒数未登録','Belum diatur','Ritmo não registrado','Chưa đăng ký số giây'],
+  paused:['停止中','Jeda','Em pausa','Đang tạm dừng'],
+  blocked:['音を出すにはボタンを押してください','Tekan tombol untuk menyalakan suara','Toque para ativar o som','Nhấn nút để bật âm thanh']
+};
+function OutlineWorkRhythm({order,active}){
+  const {lang}=useLang();
+  const tr=k=>OM_WORK_TEXT[k][Math.max(0,['ja','id','pt-BR','vi'].indexOf(lang))];
+  const product=omWorkProduct(order),procId=order.procId;
+  const [preset,setPreset]=useState(null),[muted,setMuted]=useState(false),[audioEpoch,setAudioEpoch]=useState(0);
+  const busStop=useRef(null);
+  useEffect(()=>{
+    function update(event){if(event.type==='pagehide'||document.hidden||outlineMetroOpen||omWorkContext?.state!=='running')busStop.current?.();setAudioEpoch(x=>x+1);}
+    window.addEventListener(OM_WORK_AUDIO_EVENT,update);
+    window.addEventListener('pagehide',update);
+    document.addEventListener('visibilitychange',update);
+    return ()=>{
+      window.removeEventListener(OM_WORK_AUDIO_EVENT,update);
+      window.removeEventListener('pagehide',update);
+      document.removeEventListener('visibilitychange',update);
+    };
+  },[]);
+  useEffect(()=>{
+    if(!product)return;
+    const fail=()=>setPreset({product,procId,tenths:null,state:'error'});
+    try{
+      return omPresetRef(procId,product).onSnapshot({includeMetadataChanges:true},snap=>{
+        if(snap.metadata?.fromCache){
+          setPreset({product,procId,tenths:null,state:'error'});return;
+        }
+        const p=snap.exists?snap.data():null;
+        const tenths=p?.procId===procId&&p.productId===product&&Number.isInteger(p.tenths)&&p.tenths>=1&&p.tenths<=6000?p.tenths:null;
+        setPreset({product,procId,tenths,state:'ready'});
+      },fail);
+    }catch(e){fail();}
+  },[procId,product]);
+  const info=preset?.product===product&&preset.procId===procId?preset:null;
+  const tenths=info?.tenths;
+  const ready=active&&tenths!=null&&!muted&&!document.hidden&&!outlineMetroOpen&&omWorkContext?.state==='running';
+  useEffect(()=>{
+    if(!ready)return;
+    const ctx=omWorkContext,bus=ctx.createGain();
+    bus.gain.value=OM_WORK_GAIN;bus.connect(ctx.destination);
+    const m={ctx,bus,tones:new Set()};
+    const step=tenths/10,zero=ctx.currentTime+.06;
+    let n=0,id,stopped=false;
+    function stop(){
+      if(stopped)return;
+      stopped=true;clearInterval(id);
+      bus.gain.setValueAtTime(0,ctx.currentTime);
+      bus.disconnect();
+      for(const tone of m.tones)try{tone.stop();}catch(e){}
+      m.tones.clear();
+    }
+    function tick(){
+      if(stopped||ctx.state!=='running'||document.hidden||outlineMetroOpen)return;
+      const now=ctx.currentTime;
+      n=Math.max(n,Math.ceil((now-.012-zero)/step));
+      while(zero+n*step<now+.12){const at=zero+n++*step;if(at>=now-.012)omPlayTone(m,at);}
+    }
+    busStop.current=stop;tick();id=setInterval(tick,25);
+    return ()=>{stop();if(busStop.current===stop)busStop.current=null;};
+  },[ready,procId,product,tenths,audioEpoch]);
+  if(!product)return null;
+  const status=!info?tr('loading'):info.state==='error'?tr('unavailable'):tenths==null?tr('unset'):
+    omSeconds(tenths)+' s ／ '+(muted?tr('off'):!active||outlineMetroOpen||document.hidden?tr('paused'):ready?tr('half'):tr('blocked'));
+  return <div className="om-work-rhythm">
+    <small>{tr('label')}：{status}</small>
+    {tenths!=null&&<button type="button" onClick={()=>{
+      if(muted||omWorkContext?.state!=='running'){setMuted(false);omPrepareWorkAudio(order);}
+      else{busStop.current?.();setMuted(true);}
+    }}>{muted||omWorkContext?.state!=='running'?tr('on'):tr('off')}</button>}
+  </div>;
+}
 function omPresetRef(procId,productId){
   return db.collection('outlineMetronomePresets').doc(procId+'_'+encodeURIComponent(productId));
 }
@@ -8439,7 +8553,7 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
   const [history,setHistory]=useState({period:'',rows:[],state:'loading'});
   const dialog=useRef(null),trigger=useRef(null),secondsField=useRef(null),active=useRef(null),audio=useRef(null),pending=useRef(null),draft=useRef(null),savingRef=useRef(false);
   const occupied=Boolean(shown);
-  useEffect(()=>{if(!occupied)return;outlineMetroOpen++;return()=>{outlineMetroOpen--;};},[occupied]);
+  useEffect(()=>{if(!occupied)return;outlineMetroOpen++;omWorkAudioChanged();return()=>{outlineMetroOpen--;omWorkAudioChanged();};},[occupied]);
   useEffect(()=>{
     const d=dialog.current;if(!d)return;
     if(shown==='full'&&!d.open){d.showModal();d.querySelector('.om-header button')?.focus();}
@@ -8556,23 +8670,14 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
     const startClock=clock(),beatZero=startClock+.06;
     const m={ctx,clock,startClock,beatZero,step:tenths/10,tenths,nextIndex:0,tones:new Set(),startedAt:Date.now(),
       id:db.collection('outlineMetronomeRecords').doc().id,bus:ctx?.createGain(),timer:0,selected,selectedLabel:omProductLabel(master,selected,lang)};
-    if(ctx){m.bus.gain.value=.56;m.bus.connect(ctx.destination);}
+    if(ctx){m.bus.gain.value=OM_CONFIRM_GAIN;m.bus.connect(ctx.destination);}
     function schedule(){
       const now=clock();
       m.nextIndex=Math.max(m.nextIndex,Math.ceil((now-.012-m.beatZero)/m.step));
       while(m.beatZero+m.nextIndex*m.step<now+.12){
         const at=m.beatZero+m.nextIndex++*m.step;
         if(at<now-.012)continue;
-        // Sound 04: both notes are one beat, completed within the 0.1 s minimum interval.
-        for(const [offset,hz,length,level] of [[0,1520,.040,.83],[.043,2330,.045,1]]){
-          const when=at+offset,osc=ctx.createOscillator(),gain=ctx.createGain();
-          osc.type='sine';osc.frequency.value=hz;
-          gain.gain.setValueAtTime(0,when);gain.gain.linearRampToValueAtTime(level,when+.003);
-          gain.gain.setValueAtTime(level,when+length-.012);gain.gain.linearRampToValueAtTime(0,when+length);
-          osc.connect(gain);gain.connect(m.bus);m.tones.add(osc);
-          osc.onended=()=>{m.tones.delete(osc);osc.disconnect();gain.disconnect();};
-          osc.start(when);osc.stop(when+length);
-        }
+        omPlayTone(m,at);
       }
     }
     active.current=m;setWorking(true);setInput(omSeconds(tenths));
@@ -8749,6 +8854,7 @@ function WorkPlanScreen({
   function openReopen(order){setReopenError('');setReopenOrder(order);}
   async function confirmReopen(){
     if(reopening.current)return;
+    omPrepareWorkAudio(reopenOrder);
     reopening.current=true;setReopenBusy(true);setReopenError('');
     try{
       const resumed=await reopenCompletedWorkOrder(reopenOrder,user);
@@ -8771,7 +8877,7 @@ function WorkPlanScreen({
       const assigned = workers[current.assignedWorkerId];
       if (!assigned?.name?.trim()) { showBiDialog('alert',WORKER_REQUIRED); return; }
       if (current.status==='pending') onOpenSheet(current,assigned);
-      else if(current.workerId===assigned.id) onResume(current);
+      else if(current.workerId===assigned.id) {omPrepareWorkAudio(current);onResume(current);}
       else showBiDialog('alert','担当者が変わりました。計画表を確認してください。');
       return;
     }
@@ -8787,6 +8893,7 @@ function WorkPlanScreen({
       onOpenSheet(startOrder,worker);
       return;
     }
+    omPrepareWorkAudio(liveStartOrder);
     confirmingWorker.current=true;
     setWorkerBusy(true);
     setWorkerError('');
@@ -10243,6 +10350,7 @@ function WorkSheetScreen({
   const canStart=!!(useWorker?.name?.trim() && qrReady && (isTask || ack) && (!metroRequired||metroReady));
   async function start(){
     if(starting||!canStart)return;
+    omPrepareWorkAudio(order);
     setStarting(true);
     try{
       const payload={status:'running',startAt:Date.now(),workerId:useWorker.id,...(isTask?{}:{kosu,capacity:cap})};
@@ -10796,7 +10904,7 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
   const pause = (type) => w(()=>updateWorkRun(log,current=>({
     status:'paused',pauses:[...(current.pauses||[]),{type,from:Date.now()}]
   })));
-  const resume = () => w(()=>resumeWorkOrder(log,{orders,settings,user,lang}));
+  const resume = () => {omPrepareWorkAudio(log);return w(()=>resumeWorkOrder(log,{orders,settings,user,lang}));};
   const addAnom = (comment) => w(()=>updateWorkRun(log,current=>({
     anomalies:[...(current.anomalies||[]),{at:Date.now(),comment}]
   })));
@@ -10917,6 +11025,7 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
         </button>}
         {workerUnavailable&&<span role="status" style={{color:'#9a3412',fontWeight:700}}><BiText value={WORKER_REQUIRED}/></span>}
         <WorkerChangeHistory order={log}/>
+        <OutlineWorkRhythm order={log} active={log.status==='running'&&!qrBlocked&&!workerUnavailable&&!changingWorker&&!out&&!anom&&!result&&!showRestPreview}/>
       </div>
       {changingWorker&&<QrDialog title={workerMissing?"担当者を登録":"担当者を変更"} busy={workerBusy} onClose={()=>setWorkerChange(null)}>
         {!workerMissing&&<p><BiText value="現在の担当者"/>　{workerChange.workerName}</p>}
