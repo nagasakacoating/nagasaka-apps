@@ -614,7 +614,7 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 }
 /* Outline metronome: its screen, dock and print layout are independent of production controls. */
 .outline-metro-trigger{font-weight:750}
-.outline-metro-dialog{width:min(900px,calc(100vw - 18px));max-height:calc(100dvh - 18px);border:1px solid #9db1c9;border-radius:14px;padding:0;color:#173455;background:#f8fafc;box-shadow:0 16px 70px #08224177;overscroll-behavior:contain}
+.outline-metro-dialog{width:min(900px,calc(100vw - 18px));max-height:calc(100dvh - 18px);margin:auto;border:1px solid #9db1c9;border-radius:14px;padding:0;color:#173455;background:#f8fafc;box-shadow:0 16px 70px #08224177;overscroll-behavior:contain}
 .outline-metro-dialog::backdrop{background:#142b46aa}
 .outline-metro-dialog [hidden]{display:none!important}
 .om-header,.om-actions,.om-timing,.om-months{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
@@ -631,6 +631,7 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .om-actions .om-stop,.om-dock .om-stop{background:#a23225;color:#fff;border-color:#a23225}
 .om-input{display:flex;flex-direction:column;gap:3px;font-weight:650;min-width:0}
 .om-input input,.om-input select{color:#102e53;border:1px solid #9db1c9;background:#fff;border-radius:8px;padding:7px 9px;min-height:42px;max-width:100%}
+.om-sound{display:inline-flex;align-items:center;gap:5px}.om-sound input{margin:0;width:auto;min-height:0}
 .om-input .om-seconds{font-size:1.5rem;font-weight:800;letter-spacing:.03em;width:8ch;font-variant-numeric:tabular-nums}
 .om-pad{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px}
 .om-pad button{padding:4px;min-height:35px;font-size:1rem}
@@ -8254,7 +8255,7 @@ function omPrint(records,proc,period,size,lang){
   const page=make('section');page.className='outline-metro-sheet';
   const table=make('table'),cols=make('colgroup'),thead=make('thead'),head=make('tr'),body=make('tbody');
   const titleRow=make('tr'),titleCell=make('td');titleCell.className='outline-metro-print-title';titleCell.colSpan=omColumns.length;
-  titleCell.append(make('h1',tr('history')),make('p',omProcessName(proc,lang)+'　'+period+'　'+records.length));
+  titleCell.append(make('h1',tr('history')),make('p',omProcessName(proc,lang)+'　'+period));
   titleRow.append(titleCell);thead.append(titleRow);
   for(const n of [17,9,7,10,12,16,29]){const col=make('col');col.style.width=n+'%';cols.append(col);}
   for(const k of omColumns){const th=make('th',tr(k));th.scope='col';head.append(th);}
@@ -8266,7 +8267,7 @@ function omPrint(records,proc,period,size,lang){
   try{window.print();}catch(e){cleanup();throw e;}
 }
 
-function OutlineMetroVisual({sample,animate}){
+function OutlineMetroVisual({sample,animate,view}){
   const el=useRef(null),fill=useRef(null),count=useRef(null);
   useEffect(()=>{
     let frame=0;
@@ -8278,7 +8279,7 @@ function OutlineMetroVisual({sample,animate}){
       if(animate)frame=requestAnimationFrame(paint);
     }
     paint();return()=>cancelAnimationFrame(frame);
-  },[sample,animate]);
+  },[sample,animate,view]);
   return <div className="om-timing" ref={el} aria-hidden="true"><span className="om-disc"/><div className="om-bar"><div className="om-fill" ref={fill}/></div><span className="om-count" ref={count}>0</span></div>;
 }
 
@@ -8426,7 +8427,7 @@ function OutlineMetronome({proc,user,productHint=''}){
     finally{savingRef.current=false;setSaving(false);}
   }
   function keypad(k){
-    setInput(v=>k==='⌫'?v.slice(0,-1):k==='C'?'':(v+k).slice(0,5));
+    setInput(v=>k==='⌫'?v.slice(0,-1):(v+k).slice(0,5));
   }
   const locked=working||starting||saving;
   const canConfirm=remaining===0&&!starting&&!saving&&(working||draft.current?.elapsedMs>=60000);
@@ -8453,16 +8454,17 @@ function OutlineMetronome({proc,user,productHint=''}){
         <div className="om-controls">
           <div>
             <div className="om-actions"><label className="om-input">{tr('interval')}<input className="om-seconds" ref={secondsField} type="text" inputMode="none" maxLength={5} value={input} onChange={e=>setInput(e.target.value)} disabled={locked}/></label>
-              <label><input type="checkbox" checked={sound} onChange={e=>setSound(e.target.checked)} disabled={locked}/> {tr('sound')}</label>
+              <button type="button" disabled={locked||!input} onClick={()=>setInput('')}>{tr('clear')}</button>
+              <label className="om-sound"><input type="checkbox" checked={sound} onChange={e=>setSound(e.target.checked)} disabled={locked}/> {tr('sound')}</label>
             </div>
-            <OutlineMetroVisual sample={sample} animate={working&&shown==='full'}/>
+            <OutlineMetroVisual sample={sample} animate={working&&shown==='full'} view={shown}/>
             <div className="om-actions"><button type="button" className="om-primary" onClick={start} disabled={locked}>{tr('start')}</button>
               <button type="button" className="om-stop" onClick={()=>stop()} disabled={!working&&!starting}>{tr('stop')}</button>
               <span className="om-remaining">{tr('remaining')}: <strong>{remaining}</strong></span>
             </div>
           </div>
           <div className="om-pad">
-            {'789456123.0⌫C'.split('').map(k=><button type="button" key={k} disabled={locked} aria-label={k==='C'?tr('clear'):undefined} onClick={()=>keypad(k)}>{k}</button>)}
+            {'789456123.0⌫'.split('').map(k=><button type="button" key={k} disabled={locked} onClick={()=>keypad(k)}>{k}</button>)}
           </div>
         </div>
         <div>
