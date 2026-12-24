@@ -416,6 +416,15 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .master-editor-dialog .photo-slot-hint{font-size:13px;max-width:none}
 .master-editor-dialog .photo-paste-tools button{font-size:15px;padding:8px 12px}
 .master-editor-wide-process,.master-editor-save-short{display:none}
+.master-editor-header .master-editor-title{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.master-editor-header .master-editor-header-save{flex:none;min-height:44px;padding:5px 12px;border-radius:8px;background:#e5f6eb;color:#13452a;font-size:14px;font-weight:800;white-space:nowrap}
+.master-editor-header .master-editor-header-save:disabled{opacity:.65}
+@media(max-width:599px){
+ .master-editor-dialog>.master-editor-header{flex-wrap:wrap;gap:6px!important}
+ .master-editor-header>.master-editor-title{flex:1 0 100%!important}
+ .master-editor-header .master-editor-header-save{margin-inline-start:auto;padding-inline:8px}
+ .master-editor-header>button:not(.master-editor-header-save){padding-inline:8px!important}
+}
 @media (orientation:landscape) and (min-width:600px){
  .master-editor-dialog{display:grid!important;grid-template-columns:minmax(0,1fr) clamp(100px,12vw,130px);grid-template-rows:auto auto minmax(0,1fr);width:calc(100vw - 12px)!important;height:calc(100dvh - 12px)!important}
  .master-editor-dialog>.master-editor-header{grid-column:1/-1;gap:8px!important;padding:5px 10px!important}
@@ -5654,6 +5663,7 @@ function MasterEditor({
   const ref = db.collection('outlineMaster').doc(hinban);
   const [trProg, setTrProg] = useState(null);
   function upd(patch) {
+    setSaved(false);
     setD((p) => ({
       ...p,
       ...patch
@@ -5926,7 +5936,10 @@ function MasterEditor({
           fontSize: 13,
           fontWeight: 700
         }}><BiText value={"\u524A\u9664"} /></button>
-          <button onClick={onClose} style={{
+          <button type="button" className="master-editor-header-save" onClick={()=>save(false)} disabled={saving||!!busy} aria-busy={saving}>
+            <span aria-live="polite"><BiText value={saving?'処理中…':saved?'保存しました':'保存する'}/></span>
+          </button>
+          <button onClick={onClose} disabled={saving} style={{
           width: 36,
           height: 36,
           borderRadius: '50%',
