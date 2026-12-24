@@ -2213,6 +2213,12 @@ const INDIVIDUAL_LABELS = {
    '終了時刻指定':['Batas waktu selesai','Horário de término','Chỉ định giờ kết thúc'],
    '終了まであと':['Waktu tersisa','Tempo restante','Thời gian còn lại'],
    '終了予定時刻になりました。':['Waktu selesai yang dijadwalkan telah tiba.','Chegou o horário previsto de término.','Đã đến giờ kết thúc dự kiến.'],
+   '重複している予定':['Jadwal yang tumpang tindih','Planos sobrepostos','Lịch bị trùng'],
+   '作業時間が重複':['Waktu kerja bertumpang tindih','Horários de trabalho sobrepostos','Giờ làm việc bị trùng'],
+   '切替などに必要な時間が不足':['Waktu untuk pergantian tidak cukup','Tempo insuficiente para a troca','Không đủ thời gian chuyển đổi'],
+   '該当行へ移動':['Ke baris terkait','Ir à linha correspondente','Đi đến dòng liên quan'],
+   '入力欄に戻る':['Kembali ke formulir','Voltar ao formulário','Quay lại biểu mẫu'],
+   '終了予定を計算できません。数量・工数・時刻を確認してください。':['Waktu selesai tidak dapat dihitung. Periksa jumlah, standar, dan jam.','Não é possível calcular o término. Confira quantidade, padrão e horário.','Không tính được giờ kết thúc. Hãy kiểm tra số lượng, định mức và giờ.'],
    '続きから登録する':['Tambah jadwal lanjutan','Adicionar próximo trabalho','Thêm lịch tiếp theo'],
    '担当者別の予定':['Jadwal per petugas','Plano por responsável','Lịch theo người phụ trách'],
    '全員（担当者別）':['Semua (per petugas)','Todos (por responsável)','Tất cả (theo người phụ trách)'],
@@ -9514,7 +9520,7 @@ function WorkerBreakSettings({proc, settings, workers, onClose}) {
     </>}
   </section>;
 }
-function IndividualInstructionEditor({existing, date, proc, settings, master, workers, orders, nextOrder, user, onClose, onSaved, onDraftRest, gap}) {
+function IndividualInstructionEditor({existing, date, proc, settings, master, workers, orders, nextOrder, user, onClose, onSaved, onDraftRest, onConflict, gap}) {
   const {lang} = useLang();
   const current = orders[existing?.id] || existing;
   const assigned = current?.status && current.status !== 'pending';
@@ -9577,21 +9583,26 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
   const showPreview = timesValid&&breaksValid&&validQuantity&&validCost&&(mode==='time'||actualRemaining!==null);
   const live = todayKeyFor(new Date())===instructionDate ? new Date() : undefined;
   const preview = showPreview ? instructionForecast({...draft,status:current?.status||'pending',doneBoxes:done,targetBoxes:(actualRemaining??0)+done},live,settings) : null;
+  const planned=showPreview&&!assigned&&mode==='quantity'?instructionForecast({...draft,targetBoxes:(actualRemaining??0)+done},undefined,settings):null;
+  const plannedEnd=mode==='time'?end:planned?.finish??null;
+  const before=tailChangeover===false?0:5;
+  const occ=[...(breaks.length?breaks:(settings||DEFAULT_SETTINGS).breaks||[]),...lineSupportBreaks(settings,instructionDate)];
+  const conflicts=!assigned&&workerId&&showPreview&&plannedEnd!==null
+    ? workerTimeline.filter(o=>start<(tailChangeover===null?Math.ceil(o._planEnd)+5:addWork(Math.ceil(o._planEnd),before,occ))&&plannedEnd+5>o._planStart)
+      .map(o=>({order:o,overlap:start<o._planEnd&&plannedEnd>o._planStart}))
+    : [];
   async function publish() {
     if (pending.current) return;
     if (!/^\d{4}-\d{2}-\d{2}$/.test(instructionDate)||todayKeyFor(new Date(instructionDate+'T00:00:00'))!==instructionDate) return setError('日付を選択してください。');
     if (freeText ? !instructionName : !hinban || !master[hinban]) return setError(freeText?'製品名・作業内容を入力してください。':'製品を選択してください。');
     if (!workers[workerId]?.name?.trim()) return setError(WORKER_REQUIRED);
     if (!timesValid) return setError('作業の開始・終了時刻を確認してください。');
-    const planned=instructionForecast({...draft,targetBoxes:(actualRemaining??0)+done},undefined,settings);
-    const plannedEnd=mode==='time'?end:planned.finish;
-    const before=tailChangeover===false?0:5;
-    const occ=[...instructionForecast(draft,undefined,settings).breaks,...lineSupportBreaks(settings,instructionDate)];
-    if(!assigned&&(plannedEnd===null||workerTimeline.some(o=>start<(tailChangeover===null?Math.ceil(o._planEnd)+5:addWork(Math.ceil(o._planEnd),before,occ))&&plannedEnd+5>o._planStart)))return setError('他の作業または切替時間と重複しています。開始・終了時刻を確認してください。');
-    if (tailChangeover!==null && mode==='time' && instructionWorkMins(start,end,occ)<=0) return setError('休憩・ライン応援を除く作業時間を確保してください。');
     if (!validQuantity || mode==='quantity'&&(actualRemaining===null || !assigned && actualRemaining===0)) return setError('残り箱数を確認してください。');
     if (!validCost) return setError('1箱工数を入力してください。');
     if (!breaksValid) return setError('休憩の順番と時刻を確認してください。');
+    if (!assigned&&plannedEnd===null) return setError('終了予定を計算できません。数量・工数・時刻を確認してください。');
+    if (conflicts.length) {setError('');document.getElementById('individual-plan-conflicts')?.scrollIntoView({block:'nearest'});return;}
+    if (tailChangeover!==null && mode==='time' && instructionWorkMins(start,end,occ)<=0) return setError('休憩・ライン応援を除く作業時間を確保してください。');
     pending.current=true;
     setBusy(true);
     setError('');
@@ -9662,6 +9673,18 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
       </div>
     </fieldset>
     {preview&&<IndividualPeriods forecast={preview}/>}
+    {conflicts.length>0&&<div id="individual-plan-conflicts" role="alert" className="individual-error" style={{margin:0,padding:10,border:'1px solid #efb4b4',borderRadius:8,background:'#fff4f0'}}>
+      <strong><BiText value="重複している予定"/></strong>
+      <ul style={{margin:'6px 0 0',paddingInlineStart:20}}>
+        {conflicts.map(({order:o,overlap})=><li key={o.id} style={{margin:'6px 0'}}>
+          <div><strong>{o.taskName||o.hinban}</strong>{o.partNo&&o.partNo!==o.hinban?'　'+o.partNo:''}　{min2hm(o._planStart)}〜{min2hm(o._planEnd)}　{workers[workerId]?.name}</div>
+          <div style={{display:'flex',alignItems:'center',gap:8,flexWrap:'wrap'}}>
+            <BiText value={overlap?'作業時間が重複':'切替などに必要な時間が不足'}/>
+            <button type="button" disabled={busy} onClick={()=>onConflict(o)}><BiText value="該当行へ移動"/></button>
+          </div>
+        </li>)}
+      </ul>
+    </div>}
     {error&&<p role="alert" className="individual-error"><BiText value={error}/></p>}
     <button type="button" className="individual-primary" onClick={publish} disabled={busy}><BiText value={busy?'保存中…':'作業指示を確定'}/></button>
   </section>;
@@ -9733,6 +9756,7 @@ function SchedulePlanner({
   const [regularError,setRegularError]=useState('');
   const [regularMode,setRegularMode]=useState('quantity'),[regularFrom,setRegularFrom]=useState(''),[regularTo,setRegularTo]=useState(''),[regularRests,setRegularRests]=useState([]),[regularSupports,setRegularSupports]=useState([]);
   const [individualDraft,setIndividualDraft]=useState(null);
+  const [conflictFocus,setConflictFocus]=useState(null);
   const plannerNow = useNow();
   const wlist = Object.values(workers || {}).sort((a, b) => (a.order || 0) - (b.order || 0));
   const raw = Object.values(orders || {}).filter((o) => o.procId === proc.id && o.date === date).sort((a, b) => (a.order || 0) - (b.order || 0));
@@ -9970,7 +9994,25 @@ function SchedulePlanner({
     borderBottom: '1px solid ' + LINE,
     whiteSpace: 'normal'
   };
+  function goToConflict(order) {
+    const worker=workPlanWorkerId(order);
+    setDate(order.date);
+    if (plannerWorker&&plannerWorker!==worker) {setPlannerWorker(worker);setAddW(worker);}
+    setConflictFocus({id:order.id});
+  }
+  useEffect(()=>{
+    if(!individualEditor||!conflictFocus)return;
+    const frame=requestAnimationFrame(()=>{
+      const row=document.getElementById('planner-order-'+conflictFocus.id);
+      if(!row)return;
+      row.closest('.planner-order-table')?.scrollTo({left:0});
+      row.focus({preventScroll:true});
+      row.scrollIntoView({block:'center',inline:'nearest'});
+    });
+    return()=>cancelAnimationFrame(frame);
+  },[conflictFocus,date,plannerWorker,individualEditor]);
   function showIndividualEditor(data) {
+    setConflictFocus(null);
     setIndividualDraft(null);
     setIndividualEditor(data);
     requestAnimationFrame(()=>document.getElementById('individual-instruction-editor')?.scrollIntoView({block:'start'}));
@@ -10171,10 +10213,10 @@ function SchedulePlanner({
           <IndividualField label="指示方法"><select value={regularMode} onChange={e=>setRegularMode(e.target.value)}><option value="quantity">数量・所要時間指定</option><option value="time">終了時刻指定</option></select></IndividualField><IndividualField label="開始予定"><input type="time" value={regularFrom} onChange={e=>setRegularFrom(e.target.value)}/></IndividualField>{regularMode==='time'&&<IndividualField label="終了予定"><input type="time" value={regularTo} onChange={e=>setRegularTo(e.target.value)}/></IndividualField>}
           </div><fieldset><legend><BiText value="休憩予定"/></legend><div className="individual-grid">{INDIVIDUAL_BREAK_MINS.map((duration,i)=><IndividualField key={i} label={['午前休憩（10分）','昼休憩（60分）','午後休憩（10分）'][i]}><input type="time" value={regularRests[i]?.from||''} onChange={e=>{const from=e.target.value;setRegularRests(old=>old.map((b,j)=>j===i?{from,to:from?min2hm(hm2min(from)+duration):''}:b));}}/><strong>{regularRests[i]?.from?regularRests[i].from+' ～ '+regularRests[i].to:'未設定'}</strong></IndividualField>)}</div></fieldset><fieldset><legend><BiText value="ライン応援予定"/></legend>{regularSupports.map((b,i)=>{const minutes=b.minutes??(b.from&&b.to?hm2min(b.to)-hm2min(b.from):10);const change=(from,m)=>setRegularSupports(old=>old.map((x,j)=>j===i?{from,minutes:m,to:from&&Number(m)>0&&hm2min(from)+Number(m)<=1440?min2hm(hm2min(from)+Number(m)):''}:x));return <div key={i} className="individual-grid"><IndividualField label="開始時刻"><input type="time" value={b.from} onChange={e=>change(e.target.value,minutes)}/></IndividualField><IndividualField label="応援時間（分）"><input type="number" inputMode="numeric" min="1" max="1440" step="1" value={minutes} onChange={e=>change(b.from,e.target.value)}/></IndividualField><IndividualField label="終了時刻"><strong>{b.to||'未設定'}</strong></IndividualField><button type="button" style={{color:"#b91c1c",background:"#fff",border:"1px solid #efb4b4",width:"fit-content",minWidth:64,minHeight:40,padding:"6px 12px",alignSelf:"center",justifySelf:"end",fontSize:14}} onClick={()=>setRegularSupports(old=>old.filter((x,j)=>j!==i))}><BiText value="削除" other="Hapus"/></button></div>;})}<button type="button" disabled={regularSupports.length>=5} onClick={()=>setRegularSupports(old=>[...old,{from:'',to:'',minutes:10}])}><BiText value="追加"/></button></fieldset>{regularError&&<p role="alert">{regularError}</p>}<button type="button" className="individual-primary" disabled={busy} onClick={saveRegularEdit}><BiText value="保存する"/></button>
         </section>}
-        {individualEditor&&<IndividualInstructionEditor key={individualEditor.id||date} existing={individualEditor.id?individualEditor:null} gap={individualEditor.gap}
+        {individualEditor&&<IndividualInstructionEditor key={individualEditor.id||'new'} existing={individualEditor.id?individualEditor:null} gap={individualEditor.gap}
           date={date} proc={proc} settings={settings} master={master} workers={workers} orders={orders} user={user}
-          onDraftRest={setIndividualDraft} onSaved={savedDate=>{setDate(savedDate);setIndividualEditor(null);setIndividualDraft(null);}}
-          nextOrder={(rows.length?Math.max(...rows.map(r=>r.order||0)):0)+10} onClose={()=>{setIndividualEditor(null);setIndividualDraft(null);}}/>}
+          onDraftRest={setIndividualDraft} onConflict={goToConflict} onSaved={savedDate=>{setDate(savedDate);setIndividualEditor(null);setIndividualDraft(null);setConflictFocus(null);}}
+          nextOrder={(rows.length?Math.max(...rows.map(r=>r.order||0)):0)+10} onClose={()=>{setIndividualEditor(null);setIndividualDraft(null);setConflictFocus(null);}}/>}
         <div style={{
         fontSize: 13,
         color: '#5A6472',
@@ -10197,7 +10239,7 @@ function SchedulePlanner({
             <BiText value={b(plannerWorker?'休憩':'共通休憩')} />：<BiText value={(draftRest?instructionBreaks({breakStarts:draftRest.breakStarts}):(plannerWorker ? mergeWorkBreaks(visibleRows.flatMap(o=>o._planBreaks||[])) : ((settings||DEFAULT_SETTINGS).breaks||[]))).map(x=>`${x.from}-${x.to}`).join('　') || 'なし'} />
           </div>
         </div>
-        <div style={{
+        <div className="planner-order-table" style={{
         border: '1px solid ' + LINE,
         borderRadius: 10,
         overflowX: 'auto',
@@ -10246,6 +10288,7 @@ function SchedulePlanner({
             <tbody>
               <BiText value={visibleRows.map((o, i) => {
               const worker=workPlanWorkerId(o);
+              const highlighted=!!individualEditor&&conflictFocus?.id===o.id;
               const continuation=(i===visibleRows.length-1||workPlanWorkerId(visibleRows[i+1])!==worker)?tailByWorker.get(worker):null;
               const m = o.individualPlan?.freeText ? {} : master[o.hinban] || {};
               const locked = o.status !== 'pending';
@@ -10259,8 +10302,10 @@ function SchedulePlanner({
               return <React.Fragment key={o.id}>
               {(i===0||workPlanWorkerId(visibleRows[i-1])!==worker)&&<tr><th scope="rowgroup" colSpan={9}
                 style={{padding:'8px 12px',textAlign:'left',background:'#E4EDF9',color:NAVY,borderTop:'1px solid '+LINE}}>{personName(worker)}</th></tr>}
-              <tr style={{
-                background: i % 2 ? '#F7F9FC' : '#fff'
+              <tr id={'planner-order-'+o.id} tabIndex={highlighted?-1:undefined} data-conflict-highlight={highlighted?'true':undefined} style={{
+                background: highlighted?'#ffe1d6':i % 2 ? '#F7F9FC' : '#fff',
+                outline: highlighted?'2px solid #b3422d':undefined,
+                outlineOffset: highlighted?-2:undefined
               }}>
                     <td style={{
                   ...td,
@@ -10280,6 +10325,11 @@ function SchedulePlanner({
                     color: '#6B7480',
                     lineHeight: 1.45
                   }}><BiText value={isTask ? '（製品なし）' : [m.partNo || o.partNo, dv(m, 'name', lang) || o.hinbanName].filter(Boolean).join('　') || '—'} /></div>
+                      {highlighted&&<button type="button" style={{marginTop:6,minHeight:44}} onClick={()=>{
+                        const form=document.getElementById('individual-plan-conflicts')||document.getElementById('individual-instruction-editor');
+                        form?.scrollIntoView({block:'center'});
+                        form?.querySelector('button')?.focus({preventScroll:true});
+                      }}><BiText value="入力欄に戻る"/></button>}
                     </td>
                     <td style={td}>
                       <BiText value={isTask ? '—' : individual ? forecast.remaining===null?'—':`${forecast.remaining} ${t('箱')}` : locked ? `${o.targetBoxes} ${t('箱')}` : <LocalizedInput type="number" min="1" defaultValue={o.targetBoxes} onBlur={(e) => setQty(o, e.target.value)} style={{
