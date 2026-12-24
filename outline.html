@@ -10199,7 +10199,7 @@ function SchedulePlanner({
           fontWeight: 700,
           whiteSpace: 'normal'
         }}>＋ <BiText value={t('行を追加')} /></button>} />
-          <button type="button" onClick={()=>showIndividualEditor(wlist.some(w=>w.id===plannerWorker)?{gap:{workerId:plannerWorker}}:{})} disabled={busy||!!individualEditor||!!regularEdit}
+          <button type="button" onClick={()=>showIndividualEditor(wlist.some(w=>w.id===addW&&w.name?.trim())?{gap:{workerId:addW}}:{})} disabled={busy||!!individualEditor||!!regularEdit}
             style={{minHeight:46,padding:'0 16px',borderRadius:8,background:'#15532f',color:'#fff',fontWeight:700}}>
             <BiText value="個別指示を追加"/>
           </button>
