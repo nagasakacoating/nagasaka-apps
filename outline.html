@@ -619,7 +619,7 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .om-start-gate p{margin:0;flex:1 1 130px}
 .om-start-gate .outline-metro-trigger{min-height:42px;padding:5px 9px}
 
-.om-work-rhythm{margin-inline-start:auto;display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;color:#344e73}.om-work-rhythm button{padding:4px 10px;min-height:33px;border:1px solid #9db1ca;border-radius:6px;background:#fff;color:#173a72}.om-product-picker{margin:0 0 8px}.om-product-picker strong{overflow-wrap:anywhere}.om-product-search{width:min(100%,36rem);margin:5px 0;padding:9px;border:1px solid #aabbd4;border-radius:7px}.om-product-options{display:grid;max-height:9rem;overflow:auto;gap:3px}.om-product-options button{text-align:left;min-height:35px;overflow-wrap:anywhere}.om-preset-actions{margin:5px 0}.om-preset-actions small{color:#344e73}
+.om-work-rhythm{margin-inline-start:auto;display:flex;align-items:center;justify-content:flex-end;gap:6px;flex-wrap:wrap;color:#344e73}.om-work-rhythm button{padding:4px 10px;min-height:33px;border:1px solid #9db1ca;border-radius:6px;background:#fff;color:#173a72}.om-work-volume{flex:1 0 100%;display:flex;align-items:center;justify-content:flex-end;gap:6px}.om-work-volume label{min-width:0;display:flex;align-items:center;gap:6px}.om-work-volume input[type=range]{width:min(40vw,160px);min-width:60px;accent-color:#195c95}.om-work-volume strong{min-width:3.2em;text-align:right}.om-work-volume button{min-width:40px;min-height:36px}.om-work-volume button:disabled{opacity:.45}.om-product-picker{margin:0 0 8px}.om-product-picker strong{overflow-wrap:anywhere}.om-product-search{width:min(100%,36rem);margin:5px 0;padding:9px;border:1px solid #aabbd4;border-radius:7px}.om-product-options{display:grid;max-height:9rem;overflow:auto;gap:3px}.om-product-options button{text-align:left;min-height:35px;overflow-wrap:anywhere}.om-preset-actions{margin:5px 0}.om-preset-actions small{color:#344e73}
 .outline-metro-dialog{width:min(900px,calc(100vw - 18px));max-height:calc(100dvh - 18px);margin:auto;border:1px solid #9db1c9;border-radius:14px;padding:0;color:#173455;background:#f8fafc;box-shadow:0 16px 70px #08224177;overscroll-behavior:contain}
 .outline-metro-dialog::backdrop{background:#142b46aa}
 .outline-metro-dialog [hidden]{display:none!important}
@@ -8415,8 +8415,15 @@ function omProductLabel(master,id,lang){
   return Array.from(new Set([id,m.partNo,dv(m,'name',lang)||m.name].filter(Boolean))).join('　');
 }
 const OM_CONFIRM_GAIN=.56;
-const OM_WORK_PERCENT=30;
-const OM_WORK_GAIN=OM_CONFIRM_GAIN*OM_WORK_PERCENT/100;
+const OM_WORK_DEFAULT_PERCENT=30;
+const OM_WORK_VOLUME_KEY='outline-work-rhythm-volume-v1';
+function omWorkPercent(value){
+  const n=Number(value);
+  return Number.isInteger(n)&&n>=5&&n<=100&&n%5===0?n:OM_WORK_DEFAULT_PERCENT;
+}
+function omStoredWorkPercent(){
+  try{return omWorkPercent(localStorage.getItem(OM_WORK_VOLUME_KEY));}catch(e){return OM_WORK_DEFAULT_PERCENT;}
+}
 const OM_WORK_AUDIO_EVENT='outline-work-rhythm';
 let omWorkContext=null;
 function omWorkAudioChanged(){window.dispatchEvent(new Event(OM_WORK_AUDIO_EVENT));}
@@ -8473,10 +8480,15 @@ function omBeatLoop(ctx,tenths,level,clip){
   const zero=ctx.currentTime+.09;
   source.start(zero);
   let stopped=false;
-  return {zero,stop(){
+  return {zero,setLevel(level){
+    if(stopped)return;
+    const at=ctx.currentTime;
+    bus.gain.cancelScheduledValues(at);
+    bus.gain.setTargetAtTime(level,at,.018);
+  },stop(){
     if(stopped)return;
     stopped=true;
-    try{bus.gain.setValueAtTime(0,ctx.currentTime);source.stop();}catch(e){}
+    try{bus.gain.cancelScheduledValues(ctx.currentTime);bus.gain.setValueAtTime(0,ctx.currentTime);source.stop();}catch(e){}
     source.disconnect();bus.disconnect();
   }};
 }
@@ -8490,6 +8502,9 @@ function omPlaybackClock(ctx){
 const OM_WORK_TEXT={
   label:['作業リズム','Ritme kerja','Ritmo de trabalho','Nhịp làm việc'],
   volume:['音量','Volume','Volume','Âm lượng'],
+  adjustVolume:['音量調整','Atur volume','Ajustar volume','Chỉnh âm lượng'],
+  lowerVolume:['音量を下げる','Kurangi volume','Diminuir volume','Giảm âm lượng'],
+  raiseVolume:['音量を上げる','Tambah volume','Aumentar volume','Tăng âm lượng'],
   off:['消音','Bisukan','Silenciar','Tắt tiếng'],
   on:['音を出す','Bunyikan','Ativar som','Bật âm thanh'],
   loading:['読み込み中…','Memuat…','Carregando…','Đang tải…'],
@@ -8503,7 +8518,15 @@ function OutlineWorkRhythm({order,active}){
   const tr=k=>OM_WORK_TEXT[k][Math.max(0,['ja','id','pt-BR','vi'].indexOf(lang))];
   const product=omWorkProduct(order),procId=order.procId;
   const [preset,setPreset]=useState(null),[muted,setMuted]=useState(false),[audioEpoch,setAudioEpoch]=useState(0);
-  const busStop=useRef(null),[audioFailed,setAudioFailed]=useState(false);
+  const busStop=useRef(null),liveLoop=useRef(null),[audioFailed,setAudioFailed]=useState(false);
+  const [volumeOpen,setVolumeOpen]=useState(false),[percent,setPercent]=useState(omStoredWorkPercent);
+  const percentRef=useRef(percent), volumeId=React.useId();
+  function setWorkVolume(value){
+    const next=omWorkPercent(value);
+    percentRef.current=next;setPercent(next);
+    liveLoop.current?.setLevel(OM_CONFIRM_GAIN*next/100);
+    try{localStorage.setItem(OM_WORK_VOLUME_KEY,String(next));}catch(e){}
+  }
   useEffect(()=>{
     function update(event){if(event.type==='pagehide'||document.hidden||outlineMetroOpen||omWorkContext?.state!=='running')busStop.current?.();setAudioEpoch(x=>x+1);}
     window.addEventListener(OM_WORK_AUDIO_EVENT,update);
@@ -8536,24 +8559,31 @@ function OutlineWorkRhythm({order,active}){
     if(!ready)return;
     const ctx=omWorkContext;
     let loop=null,cancelled=false;
-    const stop=()=>{cancelled=true;loop?.stop();};
+    const stop=()=>{cancelled=true;loop?.stop();if(liveLoop.current===loop)liveLoop.current=null;};
     busStop.current=stop;
     setAudioFailed(false);
     Promise.resolve().then(omBeatClip).then(clip=>{
       if(cancelled||document.hidden||outlineMetroOpen||ctx.state!=='running')return;
-      loop=omBeatLoop(ctx,tenths,OM_WORK_GAIN,clip);
+      loop=omBeatLoop(ctx,tenths,OM_CONFIRM_GAIN*percentRef.current/100,clip);
+      liveLoop.current=loop;
     }).catch(()=>{if(!cancelled)setAudioFailed(true);});
     return ()=>{stop();if(busStop.current===stop)busStop.current=null;};
   },[ready,procId,product,tenths,audioEpoch]);
   if(!product)return null;
   const status=!info?tr('loading'):info.state==='error'?tr('unavailable'):tenths==null?tr('unset'):
-    omSeconds(tenths)+' s ／ '+(muted?tr('off'):!active||outlineMetroOpen||document.hidden?tr('paused'):ready&&!audioFailed?tr('volume')+' '+OM_WORK_PERCENT+'%':tr('blocked'));
+    omSeconds(tenths)+' s ／ '+(muted?tr('off'):!active||outlineMetroOpen||document.hidden?tr('paused'):ready&&!audioFailed?tr('volume')+' '+percent+'%':tr('blocked'));
   return <div className="om-work-rhythm">
     <small>{tr('label')}：{status}</small>
+    <button type="button" aria-expanded={volumeOpen} aria-controls={volumeId} onClick={()=>setVolumeOpen(v=>!v)}>{tr('adjustVolume')}</button>
     {tenths!=null&&<button type="button" onClick={()=>{
       if(muted||audioFailed||omWorkContext?.state!=='running'){setMuted(false);omPrepareWorkAudio(order);}
       else{busStop.current?.();setMuted(true);}
     }}>{muted||audioFailed||omWorkContext?.state!=='running'?tr('on'):tr('off')}</button>}
+    {volumeOpen&&<div id={volumeId} className="om-work-volume">
+      <button type="button" aria-label={tr('lowerVolume')} disabled={percent===5} onClick={()=>setWorkVolume(percent-5)}>−</button>
+      <label><input type="range" min="5" max="100" step="5" value={percent} aria-label={tr('volume')} aria-valuetext={percent+'%'} onChange={e=>setWorkVolume(e.target.value)}/><strong>{percent}%</strong></label>
+      <button type="button" aria-label={tr('raiseVolume')} disabled={percent===100} onClick={()=>setWorkVolume(percent+5)}>＋</button>
+    </div>}
   </div>;
 }
 function omPresetRef(procId,productId){
