@@ -8326,10 +8326,14 @@ const OM_LABELS={
   changeProduct:['製品を変更','Ganti produk','Trocar produto','Đổi sản phẩm'],
   useWithoutProduct:['製品を指定しない','Tanpa produk','Sem produto','Không chỉ định sản phẩm'],
   savePreset:['この製品の秒数を登録','Simpan detik untuk produk ini','Salvar segundos deste produto','Lưu số giây cho sản phẩm này'],
-  presetUnregistered:['未登録（初期値 13.4 秒）','Belum diatur (awal 13,4 detik)','Não registrado (inicial: 13,4 s)','Chưa đăng ký (mặc định 13,4 giây)'],
+  presetUnregistered:['未登録（0秒・無音）','Belum diatur (0 detik, tanpa suara)','Não registrado (0 s, sem som)','Chưa đăng ký (0 giây, không âm thanh)'],
+  silentInstruction:['実際の作業を1分間行い、無音で確認してください。','Lakukan pekerjaan selama 1 menit tanpa suara.','Verifique o trabalho por 1 minuto sem som.','Thực hiện công việc trong 1 phút không có âm thanh.'],
+  silentMatch:['無音で確認しました','Sudah dicek tanpa suara','Verificado sem som','Đã xác nhận không âm thanh'],
+  silentChecked:['無音で確認済み','Sudah dicek tanpa suara','Verificado sem som','Đã xác nhận không âm thanh'],
+  presetNeeded:['音を鳴らすには、製品を選んで秒数を登録してください。0秒なら無音で確認できます。','Pilih produk dan simpan interval untuk bunyi. Gunakan 0 detik untuk pengecekan tanpa suara.','Selecione o produto e salve o intervalo para ouvir o som. Use 0 s para verificar sem som.','Chọn sản phẩm và lưu khoảng thời gian để phát âm thanh. Dùng 0 giây để xác nhận không âm thanh.'],
   presetLoading:['登録秒数を読み込み中…','Memuat detik tersimpan…','Carregando segundos salvos…','Đang tải số giây đã lưu…'],
   presetSaved:['この製品の秒数を登録しました。','Detik untuk produk ini disimpan.','Segundos deste produto salvos.','Đã lưu số giây cho sản phẩm này.'],
-  presetError:['登録秒数を確認できません。必要な秒数を手入力してください。','Detik tersimpan tidak bisa diperiksa. Masukkan sendiri.','Não foi possível conferir os segundos salvos. Digite manualmente.','Không thể kiểm tra số giây đã lưu. Hãy nhập thủ công.'],
+  presetError:['登録秒数を確認できません。通信を確認してください。','Detik tersimpan tidak bisa diperiksa. Periksa koneksi.','Não foi possível conferir os segundos salvos. Verifique a conexão.','Không thể kiểm tra số giây đã lưu. Hãy kiểm tra kết nối.'],
   presetValue:['登録済み','Tersimpan','Salvo','Đã lưu'],
   note:['備考（任意）','Catatan (opsional)','Observação (opcional)','Ghi chú (không bắt buộc)'],
   noteCol:['備考','Catatan','Observação','Ghi chú'],
@@ -8359,7 +8363,7 @@ function omValidDaily(data,day){
   if(data?.procId!==OUTLINE_METRO_REQUIRED_PROCESS||data?.day!==day)return false;
   if(data.mode==='earlier-start')return !!data.firstOrderId&&Number.isFinite(data.firstStartedAt)&&omJst(data.firstStartedAt).slice(0,10)===day;
   return data.mode==='confirmed'&&omRecordId(data.recordId)&&Number.isFinite(data.confirmedAt)&&omJst(data.confirmedAt).slice(0,10)===day
-    &&Number.isInteger(data.tenths)&&data.tenths>=1&&data.tenths<=6000;
+    &&Number.isInteger(data.tenths)&&data.tenths>=0&&data.tenths<=6000;
 }
 function omEarlierStart(order,day){
   return order?.procId===OUTLINE_METRO_REQUIRED_PROCESS&&['running','paused','done','archived'].includes(order.status)
@@ -8385,7 +8389,7 @@ function omMatchesStart(record,scope,day){
   return !!scope&&record?.procId===OUTLINE_METRO_REQUIRED_PROCESS&&record?.confirmation==='matched'
     &&record.startOrderId===scope.orderId&&record.startWorkerId===scope.workerId&&record.startSignature===scope.signature
     &&Number.isSafeInteger(record.elapsedMs)&&record.elapsedMs>=60000
-    &&Number.isSafeInteger(record.tenths)&&record.tenths>=1&&record.tenths<=6000
+    &&Number.isSafeInteger(record.tenths)&&record.tenths>=0&&record.tenths<=6000&&(record.tenths!==0||record.beats===0)
     &&Number.isFinite(record.confirmedAt)&&(!day||omJst(record.confirmedAt).slice(0,10)===day)&&!!record.savedAt;
 }
 function useOutlineMetroStartCheck(scope,day){
@@ -8407,17 +8411,17 @@ function useOutlineMetroStartCheck(scope,day){
   },[key,orderId,workerId,signature,day]);
   return state.key===key?state:{key,id:'',status:'loading'};
 }
-function omTenths(value){
+function omTenths(value,allowZero=false){
   const text=String(value??'').normalize('NFKC').trim().replace(',','.').replace(/^\./,'0.');
   const match=/^(\d{1,3})(?:\.(\d?))?$/.exec(text);
   if(!match)return null;
   const n=Number(match[1])*10+Number(match[2]||0);
-  return n>=1&&n<=6000?n:null;
+  return n>=(allowZero?0:1)&&n<=6000?n:null;
 }
 function omJst(at){return new Date(at+9*3600000).toISOString();}
 function omDate(at){return omJst(at).slice(0,19).replace('T',' ').replaceAll('-','/');}
 function omSeconds(n){return (n/10).toFixed(1);}
-function omRowData(r,lang){return [omDate(r.startedAt),omSeconds(r.tenths),String(r.beats),(r.elapsedMs/1000).toFixed(1),r.confirmation==='matched'?omLabel(lang,'checked'):'—',r.product||'—',r.note||'—'];}
+function omRowData(r,lang){return [omDate(r.startedAt),omSeconds(r.tenths),String(r.beats),(r.elapsedMs/1000).toFixed(1),r.confirmation==='matched'?omLabel(lang,r.tenths===0?'silentChecked':'checked'):'—',r.product||'—',r.note||'—'];}
 const omColumns=['date','interval','beats','duration','checkCol','productCol','noteCol'];
 function omProcessName(proc,lang){
   return lang==='ja'?proc.ja:(lang==='id'?proc.id_:PROCESS_LABELS[proc.ja]?.[lang==='pt-BR'?0:1])||proc.ja;
@@ -8640,18 +8644,18 @@ function omPresetRef(procId,productId){
 }
 function OutlineMetronome({proc,user,master={},productHint='',productHintId='',startCheck=null,dailyCheck=false}){
   const {lang}=useLang(),tr=k=>omLabel(lang,k);
-  const key='outline-metronome-v1:'+proc.id;
-  const [shown,setShown]=useState(''),[freeInput,setFreeInput]=useState(()=>{
-    try{const n=omTenths(localStorage.getItem(key));if(n!==null)return omSeconds(n);}catch(e){}
-    return '13.4';
-  });
+  // Detached, unregistered and unverified products have no inherited interval.
+  const [shown,setShown]=useState(''),[freeInput,setFreeInput]=useState('0');
   const [productId,setProductId]=useState(''),[productInput,setProductInput]=useState(null);
   const [pickProduct,setPickProduct]=useState(false),[productQuery,setProductQuery]=useState('');
   const [preset,setPreset]=useState(null),[presetSaving,setPresetSaving]=useState(false);
   const presetBusy=useRef(false);
   const selected=productId&&Object.prototype.hasOwnProperty.call(master,productId)?productId:'';
   const currentPreset=preset?.id===selected?preset:null;
-  const input=selected?(productInput??(currentPreset?.tenths!=null?omSeconds(currentPreset.tenths):'13.4')):freeInput;
+  const input=selected?(productInput??(currentPreset?.tenths!=null?omSeconds(currentPreset.tenths):'0')):freeInput;
+  const inputTenths=omTenths(input,true);
+  const registeredInterval=Boolean(selected&&currentPreset?.state==='ready'&&currentPreset.tenths===inputTenths&&inputTenths>0);
+  const confirmLabel=()=>tr(saving?'saving':(active.current?.tenths??draft.current?.tenths??inputTenths)===0?'silentMatch':'match');
   const setInput=v=>selected?setProductInput(typeof v==='function'?v(input):v):setFreeInput(v);
   const [sound,setSound]=useState(true),[working,setWorking]=useState(false),[starting,setStarting]=useState(false);
   const [remaining,setRemaining]=useState(60),[saving,setSaving]=useState(false);
@@ -8672,7 +8676,7 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
     const prefix=proc.id+'_'+period+'_';
     return db.collection('outlineMetronomeRecords').orderBy(firebase.firestore.FieldPath.documentId())
       .startAt(prefix).endAt(prefix+'\uf8ff').onSnapshot(snap=>{
-        const rows=snap.docs.map(d=>d.data()).filter(r=>r.procId===proc.id&&Number.isInteger(r.tenths)&&r.tenths>=1&&r.tenths<=6000
+        const rows=snap.docs.map(d=>d.data()).filter(r=>r.procId===proc.id&&Number.isInteger(r.tenths)&&r.tenths>=0&&r.tenths<=6000&&(r.tenths!==0||r.beats===0)
           &&Number.isFinite(r.startedAt)&&r.startedAt>=0&&r.startedAt<4102444800000&&Number.isInteger(r.beats)&&r.beats>=0&&Number.isFinite(r.elapsedMs))
           .sort((a,b)=>b.startedAt-a.startedAt);
         setHistory({period,rows,state:'ready'});
@@ -8686,7 +8690,7 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
         if(snap.metadata?.hasPendingWrites)return;
         const p=snap.exists?snap.data():null;
         const valid=p?.procId===proc.id&&p.productId===selected&&Number.isInteger(p.tenths)&&p.tenths>=1&&p.tenths<=6000;
-        setPreset({id:selected,tenths:valid?p.tenths:null,state:snap.metadata?.fromCache?'error':'ready'});
+        setPreset({id:selected,tenths:valid&&!snap.metadata?.fromCache?p.tenths:null,state:snap.metadata?.fromCache?'error':'ready'});
       },()=>setPreset({id:selected,tenths:null,state:'error'}));
     }catch(e){setPreset({id:selected,tenths:null,state:'error'});}
     return unsub;
@@ -8696,7 +8700,7 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
     if(id!==selected&&draft.current?.elapsedMs>=60000&&!window.confirm(tr('unsaved')))return;
     if(id!==selected){
       clearDraft();setMessage('');setError(false);setPreset(null);setProductInput(null);
-      setProductId(id);
+      setProductId(id);if(!id)setFreeInput('0');
     }
     setPickProduct(false);setProductQuery('');
   }
@@ -8721,7 +8725,7 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
   }
   function getSample(){
     const m=active.current;
-    if(!m)return {beats:draft.current?.beats??0,progress:0,flash:false};
+    if(!m||m.tenths===0)return {beats:draft.current?.beats??0,progress:0,flash:false};
     const elapsed=m.clock()-m.beatZero;
     if(elapsed<0)return {beats:0,progress:0,flash:false};
     const beats=Math.floor(elapsed/m.step),phase=elapsed-beats*m.step;
@@ -8757,13 +8761,14 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
   },[]);
   async function start(){
     if(active.current||pending.current||savingRef.current||presetBusy.current||selected&&!currentPreset&&productInput===null)return;
-    const tenths=omTenths(input);
+    const tenths=inputTenths;
     if(tenths===null){setError(true);setMessage('invalid');secondsField.current?.focus();return;}
+    if(tenths>0&&!registeredInterval){setError(true);setMessage('presetNeeded');return;}
     if(draft.current?.elapsedMs>=60000&&!window.confirm(tr('unsaved')))return;
     clearDraft();setMessage('');setError(false);
     const token={};pending.current=token;setStarting(true);
     let ctx=null,clip=null,loop=null,timeout;
-    if(sound){
+    if(sound&&registeredInterval){
       try{
         const Context=window.AudioContext||window.webkitAudioContext;
         if(!Context)throw new Error('No audio context');
@@ -8795,8 +8800,7 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
       };
       ctx.addEventListener('statechange',m.onAudioState);
     }
-    active.current=m;setWorking(true);setInput(omSeconds(tenths));
-    if(!selected)try{localStorage.setItem(key,omSeconds(tenths));}catch(e){}
+    active.current=m;setWorking(true);setInput(tenths===0?'0':omSeconds(tenths));
   }
   function close(){
     if(savingRef.current||presetBusy.current)return;
@@ -8837,7 +8841,7 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
     finally{savingRef.current=false;setSaving(false);}
   }
   function keypad(k){
-    setInput(v=>k==='⌫'?v.slice(0,-1):(v+k).slice(0,5));
+    setInput(v=>k==='⌫'?v.slice(0,-1):v==='0'&&k!=='.'?k:(v+k).slice(0,5));
   }
   const locked=working||starting||saving||presetSaving;
   const canConfirm=remaining===0&&!starting&&!saving&&!presetSaving&&(working||draft.current?.elapsedMs>=60000);
@@ -8845,7 +8849,7 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
   const loadState=history.period===period?history.state:'loading';
   const latestYear=Number(omJst(Date.now()).slice(0,4));
   const periodYear=period.slice(0,4),periodMonth=period.slice(5);
-  const open=()=>{setShown('full');setProduct(productHint);setMemo('');setProductId(productHintId);setPreset(null);setProductInput(null);setPickProduct(false);setProductQuery('');};
+  const open=()=>{setShown('full');setProduct(productHint);setMemo('');setProductId(productHintId);setPreset(null);setProductInput(null);setFreeInput('0');setPickProduct(false);setProductQuery('');};
   const kw=kanaSearchText(productQuery.trim());
   const matches=pickProduct?hinbansOf(master,proc.id).filter(id=>{
     const m=master[id];
@@ -8858,7 +8862,7 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
       <div className="om-actions"><strong>{input} s</strong><button type="button" className="om-stop" disabled={!working&&!starting} onClick={()=>stop()}>{tr('stop')}</button><button type="button" onClick={()=>setShown('full')}>{tr('expand')}</button></div>
       <OutlineMetroVisual sample={sample} animate={working}/>
       <div className="om-dock-check"><small>{tr('remaining')}: <strong>{remaining}</strong></small>
-        <button type="button" className="om-primary" disabled={!canConfirm} onClick={save}>{tr(saving?'saving':'match')}</button></div>
+        <button type="button" className="om-primary" disabled={!canConfirm} onClick={save}>{confirmLabel()}</button></div>
       {message&&<small className="om-dock-message" role={error?'alert':'status'}>{tr(message)}</small>}
     </div>}
     {occupied&&<dialog className="outline-metro-dialog" ref={dialog} aria-label={tr('name')} onCancel={e=>{e.preventDefault();close();}}>
@@ -8866,7 +8870,7 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
         <button type="button" disabled={saving} onClick={()=>setShown('dock')}>{tr('mini')}</button><button type="button" disabled={saving} onClick={close}>{tr('close')}</button>
       </div></header>
       <div className="om-body">
-        <p className="om-instruction">{tr('instruction')}</p>
+        <p className="om-instruction">{tr(inputTenths===0?'silentInstruction':'instruction')}</p>
         <div className="om-product-picker">
           <div className="om-actions">
             {selected&&<strong>{omProductLabel(master,selected,lang)}</strong>}
@@ -8885,7 +8889,7 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
           <div>
             <div className="om-actions"><label className="om-input">{tr('interval')}<input className="om-seconds" ref={secondsField} type="text" inputMode="none" maxLength={5} value={input} onChange={e=>setInput(e.target.value)} disabled={locked}/></label>
               <button type="button" disabled={locked||!input} onClick={()=>setInput('')}>{tr('clear')}</button>
-              <label className="om-sound"><input type="checkbox" checked={sound} onChange={e=>setSound(e.target.checked)} disabled={locked}/> {tr('sound')}</label>
+              <label className="om-sound"><input type="checkbox" checked={sound&&registeredInterval} onChange={e=>setSound(e.target.checked)} disabled={locked||!registeredInterval}/> {tr('sound')}</label>
             </div>
             {selected&&<div className="om-actions om-preset-actions">
               <button type="button" disabled={locked||awaitingPreset||omTenths(input)===null} onClick={savePreset}>{tr(presetSaving?'saving':'savePreset')}</button>
@@ -8902,8 +8906,8 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
           </div>
         </div>
         <div>
-          <div className="om-actions"><button type="button" className="om-primary" disabled={!canConfirm} onClick={save}>{tr(saving?'saving':'match')}</button>
-            <small className={'om-message'+(error?' om-error':'')} role={error?'alert':'status'}>{message?tr(message):tr(canConfirm?'adjust':'ready')}</small>
+          <div className="om-actions"><button type="button" className="om-primary" disabled={!canConfirm} onClick={save}>{confirmLabel()}</button>
+            <small className={'om-message'+(error?' om-error':'')} role={error?'alert':'status'}>{message?tr(message):tr(canConfirm&&inputTenths!==0?'adjust':'ready')}</small>
           </div>
           <div className="om-meta">{!selected&&<label className="om-input">{tr('product')}<input maxLength={60} readOnly={!!startCheck} disabled={saving} value={product} onChange={e=>setProduct(e.target.value)}/></label>}
             <label className="om-input">{tr('note')}<input maxLength={100} disabled={saving} value={memo} onChange={e=>setMemo(e.target.value)}/></label></div>
