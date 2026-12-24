@@ -2213,6 +2213,7 @@ const INDIVIDUAL_LABELS = {
    '終了時刻指定':['Batas waktu selesai','Horário de término','Chỉ định giờ kết thúc'],
    '終了まであと':['Waktu tersisa','Tempo restante','Thời gian còn lại'],
    '終了予定時刻になりました。':['Waktu selesai yang dijadwalkan telah tiba.','Chegou o horário previsto de término.','Đã đến giờ kết thúc dự kiến.'],
+   '続きから登録する':['Tambah jadwal lanjutan','Adicionar próximo trabalho','Thêm lịch tiếp theo'],
    '担当者別の予定':['Jadwal per petugas','Plano por responsável','Lịch theo người phụ trách'],
    '全員（担当者別）':['Semua (per petugas)','Todos (por responsável)','Tất cả (theo người phụ trách)'],
    '作業終了時刻':['Jam selesai kerja','Hora de término do turno','Giờ kết thúc công việc'],
@@ -9747,7 +9748,8 @@ function SchedulePlanner({
   const personName=id=>workers[id]?.name||rows.find(o=>workPlanWorkerId(o)===id)?.assignedWorkerName||rows.find(o=>workPlanWorkerId(o)===id)?.workerName||t('未割当');
   const visibleRows=personKeys.filter(id=>!plannerWorker||(plannerWorker==='__unassigned'?!id:id===plannerWorker))
     .flatMap(id=>rows.filter(o=>workPlanWorkerId(o)===id).sort((a,b)=>a._planStart-b._planStart||(a.order||0)-(b.order||0)));
-  const tail=workerTailSuggestion(rows,plannerWorker,instructionMinute(shiftFinish),settings,date);
+  const tailByWorker=new Map(selectableWorkers.map(w=>[w.id,workerTailSuggestion(rows,w.id,instructionMinute(shiftFinish),settings,date)]));
+  const tail=tailByWorker.get(plannerWorker);
   const lastProducts=tail?[...new Set(visibleRows.filter(o=>o.kind!=='task'&&!o.individualPlan?.freeText&&master[o.hinban]&&o.hinban!==tail.last.hinban).map(o=>o.hinban).reverse())].slice(0,4):[];
   const gaps=wlist.filter(w=>!plannerWorker||plannerWorker===w.id).flatMap(w=>{const list=rows.filter(o=>workPlanWorkerId(o)===w.id).sort((a,b)=>a._planStart-b._planStart);return list.slice(1).flatMap((next,i)=>{const prev=list[i];const rests=prev._planBreaks||[];const blocks=[...rests,...lineSupportBreaks(settings,date)];const start=addWork(Math.ceil(prev._planEnd)+5,0,blocks);const end=Math.floor(next._planStart)-5;return end>start&&instructionWorkMins(start,end,blocks)>0?[{workerId:w.id,name:w.name,from:min2hm(start),to:min2hm(end),breakStarts:rests.slice(0,3).map(b=>b.from)}]:[];});});
   const col = db.collection('workOrders');
@@ -10244,6 +10246,7 @@ function SchedulePlanner({
             <tbody>
               <BiText value={visibleRows.map((o, i) => {
               const worker=workPlanWorkerId(o);
+              const continuation=(i===visibleRows.length-1||workPlanWorkerId(visibleRows[i+1])!==worker)?tailByWorker.get(worker):null;
               const m = o.individualPlan?.freeText ? {} : master[o.hinban] || {};
               const locked = o.status !== 'pending';
               const individual = o.individualPlan;
@@ -10379,7 +10382,14 @@ function SchedulePlanner({
                     }}>×</button>
                       </div>
                     </td>
-                  </tr></React.Fragment>;
+                  </tr>
+              {continuation&&<tr className="planner-continuation"><td colSpan={9} style={{padding:'8px 12px',background:'#f1f6fd',borderBottom:'1px solid '+LINE}}>
+                <button type="button" className="individual-primary" disabled={busy||!!individualEditor||!!regularEdit}
+                  onClick={()=>showIndividualEditor({gap:continuation})}
+                  style={{minHeight:44,fontSize:14}}>
+                  <BiText value="続きから登録する"/>　{continuation.from}〜{continuation.to}
+                </button>
+              </td></tr>}</React.Fragment>;
             })} />
               <BiText value={visibleRows.length === 0 && <tr><td colSpan={9} style={{
                 padding: '40px',
