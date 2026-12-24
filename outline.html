@@ -8415,7 +8415,8 @@ function omProductLabel(master,id,lang){
   return Array.from(new Set([id,m.partNo,dv(m,'name',lang)||m.name].filter(Boolean))).join('　');
 }
 const OM_CONFIRM_GAIN=.56;
-const OM_WORK_GAIN=OM_CONFIRM_GAIN/2;
+const OM_WORK_PERCENT=30;
+const OM_WORK_GAIN=OM_CONFIRM_GAIN*OM_WORK_PERCENT/100;
 const OM_WORK_AUDIO_EVENT='outline-work-rhythm';
 let omWorkContext=null;
 function omWorkAudioChanged(){window.dispatchEvent(new Event(OM_WORK_AUDIO_EVENT));}
@@ -8488,7 +8489,7 @@ function omPlaybackClock(ctx){
 }
 const OM_WORK_TEXT={
   label:['作業リズム','Ritme kerja','Ritmo de trabalho','Nhịp làm việc'],
-  half:['半音量','Setengah volume','Meio volume','Nửa âm lượng'],
+  volume:['音量','Volume','Volume','Âm lượng'],
   off:['消音','Bisukan','Silenciar','Tắt tiếng'],
   on:['音を出す','Bunyikan','Ativar som','Bật âm thanh'],
   loading:['読み込み中…','Memuat…','Carregando…','Đang tải…'],
@@ -8546,7 +8547,7 @@ function OutlineWorkRhythm({order,active}){
   },[ready,procId,product,tenths,audioEpoch]);
   if(!product)return null;
   const status=!info?tr('loading'):info.state==='error'?tr('unavailable'):tenths==null?tr('unset'):
-    omSeconds(tenths)+' s ／ '+(muted?tr('off'):!active||outlineMetroOpen||document.hidden?tr('paused'):ready&&!audioFailed?tr('half'):tr('blocked'));
+    omSeconds(tenths)+' s ／ '+(muted?tr('off'):!active||outlineMetroOpen||document.hidden?tr('paused'):ready&&!audioFailed?tr('volume')+' '+OM_WORK_PERCENT+'%':tr('blocked'));
   return <div className="om-work-rhythm">
     <small>{tr('label')}：{status}</small>
     {tenths!=null&&<button type="button" onClick={()=>{
