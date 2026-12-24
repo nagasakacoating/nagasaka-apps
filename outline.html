@@ -13340,14 +13340,33 @@ function AdminSessionLock({locked,children}) {
     style={{position:'fixed',inset:0,width:'100%',maxWidth:'none',height:'100dvh',maxHeight:'none',margin:0,padding:0,border:0,background:'#f5f6f8'}}>{children}</dialog>;
 }
 
-// Reload only at safe checkpoints; compare original source, not live UI.
+// Reload only at safe checkpoints. The release manifest is much smaller than the page.
 let outlinePlanUpdateSafe=false, outlineChangeoverSaving=0;
-function outlineSourceSignature(doc){
-  return JSON.stringify(Array.from(doc.querySelectorAll('style,script[type="text/babel"],script[src]')).map(n=>[n.tagName,n.getAttribute('src'),n.textContent]));
-}
 const OUTLINE_BUILD='local';
 const OUTLINE_WORKER_BASE64='';
-const outlineLoadedSource=outlineSourceSignature(document);
+async function outlineLatestBuild(pageURL, signal) {
+  const valid=build=>typeof build==='string'&&/^[a-f0-9]{40}$/.test(build);
+  const manifest=new URL('outline-version.json',pageURL);
+  manifest.searchParams.set('_',String(Date.now()));
+  try {
+    const res=await fetch(manifest.href,{cache:'no-store',signal});
+    if (res.ok) {
+      const {build}=await res.json();
+      if(valid(build))return build;
+    }
+  } catch (e) {
+    if(signal.aborted)throw e;
+  }
+  // A release preceding the manifest (for example, a rollback) remains detectable.
+  const url=new URL(pageURL);
+  url.searchParams.delete('_outline_version');
+  url.searchParams.set('_outline_update_check',String(Date.now()));
+  const res=await fetch(url.href,{cache:'no-store',signal});
+  if(!res.ok)throw new Error('HTTP '+res.status);
+  const build=/const OUTLINE_BUILD\s*=\s*['"]([a-f0-9]{40})['"]/.exec(await res.text())?.[1];
+  if(!valid(build))throw new Error('更新情報取得失敗');
+  return build;
+}
 function App() {
   const [lang, setLang] = useState(() => {
     try {
@@ -13541,15 +13560,15 @@ function App() {
       checking=true;
       const initialActivity=activityCount,initialView=updateContext.current.view;
       let timeout;
+      if(manual)report('更新確認中');
       try{
         const url=new URL(location.href);
-        url.searchParams.delete('_outline_version');
-        url.searchParams.set('_outline_update_check',String(Date.now()));
-        const response=await fetch(url.href,{cache:'no-store'});
-        if(!response.ok)throw new Error('HTTP '+response.status);
-        const doc=new DOMParser().parseFromString(await response.text(),'text/html');
-        if(!doc.querySelector('script[type="text/babel"]'))throw new Error('更新情報取得失敗');
-        if(!manual&&outlineSourceSignature(doc)===outlineLoadedSource){report('最新版');return;}
+        const controller=new AbortController();
+        // A stalled network should not leave the update button waiting indefinitely.
+        timeout=setTimeout(()=>controller.abort(),7000);
+        const latest=await outlineLatestBuild(url,controller.signal);
+        clearTimeout(timeout);
+        if(latest===OUTLINE_BUILD){report('最新版');return;}
         const stillSafe=()=>!stopped&&allowed(manual)&&activityCount===initialActivity&&updateContext.current.view===initialView;
         if(!stillSafe()){defer(manual);return;}
         report('保存確認中');
