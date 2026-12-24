@@ -647,7 +647,7 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .om-count{font-variant-numeric:tabular-nums;font-size:1.5rem;font-weight:850;min-width:3ch;text-align:right}
 .om-bar{height:14px;border-radius:8px;background:#cad9e7;overflow:hidden}
 .om-fill{height:100%;width:100%;background:#1262a2;transform:scaleX(0);transform-origin:left center}
-@media(prefers-reduced-motion:reduce){.om-timing[data-beat="yes"] .om-disc{background:#fff;border-color:#27649a}}
+@media(prefers-reduced-motion:reduce){.om-timing .om-fill{transition:none}}
 .om-meta{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2fr);gap:8px;margin:9px 0}
 .om-message{margin:4px 0;font-weight:650;color:#20537b}.om-error{color:#9a271b}
 .om-records{border-top:1px solid #bdd0e1;padding-top:8px}
@@ -8261,7 +8261,8 @@ const OM_LABELS={
   saved:['記録を保存しました。','Catatan disimpan.','Registro salvo.','Đã lưu bản ghi.'],
   saveError:['保存できませんでした。通信を確認してもう一度お試しください。','Gagal menyimpan. Periksa koneksi dan coba lagi.','Não foi possível salvar. Verifique a conexão e tente novamente.','Không lưu được. Hãy kiểm tra kết nối và thử lại.'],
   invalid:['0.1〜600.0秒を、小数第1位まで入力してください。','Masukkan 0,1–600,0 detik, maks. satu desimal.','Digite de 0,1 a 600,0 s, com até uma casa decimal.','Nhập 0,1–600,0 giây, tối đa một chữ số thập phân.'],
-  noAudio:['音が出せないため、画面表示のみで動きます。','Audio tidak tersedia. Hanya tampilan visual.','Som indisponível. Apenas sinal visual.','Không có âm thanh. Chỉ hiển thị tín hiệu.'],
+  noAudio:['音を開始できませんでした。端末の音量と出力先を確認して、もう一度「開始」を押してください。','Suara tidak bisa dimulai. Periksa volume dan keluaran suara, lalu tekan Mulai lagi.','Não foi possível iniciar o som. Verifique o volume e a saída e tente novamente.','Không bật được âm thanh. Kiểm tra âm lượng và đầu ra rồi nhấn Bắt đầu lại.'],
+  audioInterrupted:['音が中断したため停止しました。もう一度「開始」を押してください。','Suara terputus. Tekan Mulai untuk mengulang.','O som foi interrompido. Pressione Iniciar novamente.','Âm thanh bị gián đoạn. Hãy nhấn Bắt đầu lại.'],
   offscreen:['画面が非表示になったため停止しました。','Dihentikan karena layar tidak terlihat.','Parado porque a tela ficou oculta.','Đã dừng vì màn hình bị ẩn.'],
   ready:['開始から1分後に確認できます。確認すると記録が自動で残ります。','Anda bisa mengonfirmasi setelah 1 menit. Hasilnya disimpan otomatis.','Confirme após 1 minuto. O resultado será salvo automaticamente.','Có thể xác nhận sau 1 phút. Kết quả sẽ tự động được lưu.'],
   unsaved:['まだ記録されていません。記録せずに続けますか？','Catatan belum disimpan. Lanjut tanpa menyimpan?','Registro não salvo. Continuar sem salvar?','Chưa lưu. Tiếp tục mà không lưu?'],
@@ -8399,7 +8400,7 @@ function OutlineMetroVisual({sample,animate,view}){
     let frame=0;
     function paint(){
       const m=sample.current();
-      if(el.current)el.current.dataset.beat=m.flash?'yes':'no';
+      if(el.current){const beat=m.flash?'yes':'no';if(el.current.dataset.beat!==beat)el.current.dataset.beat=beat;}
       if(fill.current)fill.current.style.transform='scaleX('+m.progress.toFixed(4)+')';
       if(count.current&&count.current.textContent!==String(m.beats))count.current.textContent=String(m.beats);
       if(animate)frame=requestAnimationFrame(paint);
@@ -8447,6 +8448,44 @@ function omPlayTone(m,at){
     osc.start(when);osc.stop(when+length);
   }
 }
+// Reuse Sound 04 and loop on the audio clock, independent of UI timers.
+const OM_BEAT_RATE=12000;
+let omBeatClipPromise=null;
+function omBeatClip(){
+  if(omBeatClipPromise)return omBeatClipPromise;
+  const Offline=window.OfflineAudioContext||window.webkitOfflineAudioContext;
+  if(!Offline)return Promise.reject(new Error('Audio rendering unavailable'));
+  const ctx=new Offline(1,OM_BEAT_RATE/10,OM_BEAT_RATE);
+  omPlayTone({ctx,bus:ctx.destination,tones:new Set()},0);
+  omBeatClipPromise=ctx.startRendering().then(buffer=>buffer.getChannelData(0)).catch(error=>{
+    omBeatClipPromise=null;throw error;
+  });
+  return omBeatClipPromise;
+}
+function omBeatLoop(ctx,tenths,level,clip){
+  const beat=ctx.createBuffer(1,tenths*OM_BEAT_RATE/10,OM_BEAT_RATE);
+  beat.getChannelData(0).set(clip);
+  const bus=ctx.createGain(),source=ctx.createBufferSource();
+  bus.gain.value=level;
+  source.buffer=beat;source.loop=true;
+  source.connect(bus);bus.connect(ctx.destination);
+  const zero=ctx.currentTime+.09;
+  source.start(zero);
+  let stopped=false;
+  return {zero,stop(){
+    if(stopped)return;
+    stopped=true;
+    try{bus.gain.setValueAtTime(0,ctx.currentTime);source.stop();}catch(e){}
+    source.disconnect();bus.disconnect();
+  }};
+}
+function omPlaybackClock(ctx){
+  const tick=ctx.getOutputTimestamp?.(),now=performance.now();
+  if(tick?.performanceTime>0&&now-tick.performanceTime<800&&tick.contextTime>=0){
+    return Math.max(0,Math.min(ctx.currentTime,tick.contextTime+Math.max(0,now-tick.performanceTime)/1000));
+  }
+  return ctx.currentTime;
+}
 const OM_WORK_TEXT={
   label:['作業リズム','Ritme kerja','Ritmo de trabalho','Nhịp làm việc'],
   half:['半音量','Setengah volume','Meio volume','Nửa âm lượng'],
@@ -8463,7 +8502,7 @@ function OutlineWorkRhythm({order,active}){
   const tr=k=>OM_WORK_TEXT[k][Math.max(0,['ja','id','pt-BR','vi'].indexOf(lang))];
   const product=omWorkProduct(order),procId=order.procId;
   const [preset,setPreset]=useState(null),[muted,setMuted]=useState(false),[audioEpoch,setAudioEpoch]=useState(0);
-  const busStop=useRef(null);
+  const busStop=useRef(null),[audioFailed,setAudioFailed]=useState(false);
   useEffect(()=>{
     function update(event){if(event.type==='pagehide'||document.hidden||outlineMetroOpen||omWorkContext?.state!=='running')busStop.current?.();setAudioEpoch(x=>x+1);}
     window.addEventListener(OM_WORK_AUDIO_EVENT,update);
@@ -8494,37 +8533,26 @@ function OutlineWorkRhythm({order,active}){
   const ready=active&&tenths!=null&&!muted&&!document.hidden&&!outlineMetroOpen&&omWorkContext?.state==='running';
   useEffect(()=>{
     if(!ready)return;
-    const ctx=omWorkContext,bus=ctx.createGain();
-    bus.gain.value=OM_WORK_GAIN;bus.connect(ctx.destination);
-    const m={ctx,bus,tones:new Set()};
-    const step=tenths/10,zero=ctx.currentTime+.06;
-    let n=0,id,stopped=false;
-    function stop(){
-      if(stopped)return;
-      stopped=true;clearInterval(id);
-      bus.gain.setValueAtTime(0,ctx.currentTime);
-      bus.disconnect();
-      for(const tone of m.tones)try{tone.stop();}catch(e){}
-      m.tones.clear();
-    }
-    function tick(){
-      if(stopped||ctx.state!=='running'||document.hidden||outlineMetroOpen)return;
-      const now=ctx.currentTime;
-      n=Math.max(n,Math.ceil((now-.012-zero)/step));
-      while(zero+n*step<now+.12){const at=zero+n++*step;if(at>=now-.012)omPlayTone(m,at);}
-    }
-    busStop.current=stop;tick();id=setInterval(tick,25);
+    const ctx=omWorkContext;
+    let loop=null,cancelled=false;
+    const stop=()=>{cancelled=true;loop?.stop();};
+    busStop.current=stop;
+    setAudioFailed(false);
+    Promise.resolve().then(omBeatClip).then(clip=>{
+      if(cancelled||document.hidden||outlineMetroOpen||ctx.state!=='running')return;
+      loop=omBeatLoop(ctx,tenths,OM_WORK_GAIN,clip);
+    }).catch(()=>{if(!cancelled)setAudioFailed(true);});
     return ()=>{stop();if(busStop.current===stop)busStop.current=null;};
   },[ready,procId,product,tenths,audioEpoch]);
   if(!product)return null;
   const status=!info?tr('loading'):info.state==='error'?tr('unavailable'):tenths==null?tr('unset'):
-    omSeconds(tenths)+' s ／ '+(muted?tr('off'):!active||outlineMetroOpen||document.hidden?tr('paused'):ready?tr('half'):tr('blocked'));
+    omSeconds(tenths)+' s ／ '+(muted?tr('off'):!active||outlineMetroOpen||document.hidden?tr('paused'):ready&&!audioFailed?tr('half'):tr('blocked'));
   return <div className="om-work-rhythm">
     <small>{tr('label')}：{status}</small>
     {tenths!=null&&<button type="button" onClick={()=>{
-      if(muted||omWorkContext?.state!=='running'){setMuted(false);omPrepareWorkAudio(order);}
+      if(muted||audioFailed||omWorkContext?.state!=='running'){setMuted(false);omPrepareWorkAudio(order);}
       else{busStop.current?.();setMuted(true);}
-    }}>{muted||omWorkContext?.state!=='running'?tr('on'):tr('off')}</button>}
+    }}>{muted||audioFailed||omWorkContext?.state!=='running'?tr('on'):tr('off')}</button>}
   </div>;
 }
 function omPresetRef(procId,productId){
@@ -8608,18 +8636,16 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
   }
   function stopAudio(m){
     if(!m)return;
-    clearInterval(m.timer);
-    try{m.bus?.gain.setValueAtTime(0,m.ctx.currentTime);}catch(e){}
-    for(const tone of m.tones)try{tone.stop();}catch(e){}
-    try{m.bus?.disconnect();}catch(e){}
+    if(m.onAudioState)m.ctx?.removeEventListener('statechange',m.onAudioState);
+    m.loop?.stop();
   }
   function getSample(){
     const m=active.current;
     if(!m)return {beats:draft.current?.beats??0,progress:0,flash:false};
     const elapsed=m.clock()-m.beatZero;
     if(elapsed<0)return {beats:0,progress:0,flash:false};
-    const phase=elapsed%m.step;
-    return {beats:1+Math.floor(elapsed/m.step),progress:phase/m.step,flash:m.tenths>=4&&phase<.14};
+    const beats=Math.floor(elapsed/m.step),phase=elapsed-beats*m.step;
+    return {beats:beats+1,progress:phase/m.step,flash:phase<Math.min(.25,m.step*.45)};
   }
   const sample=useRef(getSample);sample.current=getSample;
   function clearDraft(){draft.current=null;setRemaining(60);}
@@ -8656,33 +8682,40 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
     if(draft.current?.elapsedMs>=60000&&!window.confirm(tr('unsaved')))return;
     clearDraft();setMessage('');setError(false);
     const token={};pending.current=token;setStarting(true);
-    let ctx=null;
+    let ctx=null,clip=null,loop=null,timeout;
     if(sound){
       try{
         const Context=window.AudioContext||window.webkitAudioContext;
-        if(Context){audio.current??=new Context();ctx=audio.current;if(ctx.state!=='running')await Promise.race([ctx.resume(),new Promise(resolve=>setTimeout(resolve,1500))]);if(ctx.state!=='running')ctx=null;}
-      }catch(e){ctx=null;}
+        if(!Context)throw new Error('No audio context');
+        if(!audio.current||audio.current.state==='closed')audio.current=new Context();
+        ctx=audio.current;
+        [,clip]=await Promise.race([
+          Promise.all([ctx.state==='running'?Promise.resolve():ctx.resume(),omBeatClip()]),
+          new Promise((_,reject)=>{timeout=setTimeout(()=>reject(new Error('Audio startup timed out')),3500);})
+        ]);
+        if(ctx.state!=='running')throw new Error('Audio paused');
+      }catch(e){
+        if(pending.current===token){pending.current=null;setStarting(false);setError(true);setMessage('noAudio');}
+        return;
+      }finally{clearTimeout(timeout);}
     }
     if(pending.current!==token)return;
     pending.current=null;setStarting(false);
     if(document.hidden)return;
-    const clock=ctx?()=>ctx.currentTime:()=>performance.now()/1000;
-    const startClock=clock(),beatZero=startClock+.06;
-    const m={ctx,clock,startClock,beatZero,step:tenths/10,tenths,nextIndex:0,tones:new Set(),startedAt:Date.now(),
-      id:db.collection('outlineMetronomeRecords').doc().id,bus:ctx?.createGain(),timer:0,selected,selectedLabel:omProductLabel(master,selected,lang)};
-    if(ctx){m.bus.gain.value=OM_CONFIRM_GAIN;m.bus.connect(ctx.destination);}
-    function schedule(){
-      const now=clock();
-      m.nextIndex=Math.max(m.nextIndex,Math.ceil((now-.012-m.beatZero)/m.step));
-      while(m.beatZero+m.nextIndex*m.step<now+.12){
-        const at=m.beatZero+m.nextIndex++*m.step;
-        if(at<now-.012)continue;
-        omPlayTone(m,at);
-      }
+    try{if(ctx)loop=omBeatLoop(ctx,tenths,OM_CONFIRM_GAIN,clip);}
+    catch(e){setError(true);setMessage('noAudio');return;}
+    const clock=ctx?()=>omPlaybackClock(ctx):()=>performance.now()/1000;
+    const beatZero=loop?.zero??clock()+.09;
+    const m={ctx,clock,beatZero,loop,step:tenths/10,tenths,startedAt:Date.now(),
+      id:db.collection('outlineMetronomeRecords').doc().id,selected,selectedLabel:omProductLabel(master,selected,lang)};
+    if(ctx){
+      m.onAudioState=()=>{
+        if(active.current!==m||ctx.state==='running')return;
+        stop('audioInterrupted');clearDraft();setError(true);
+      };
+      ctx.addEventListener('statechange',m.onAudioState);
     }
     active.current=m;setWorking(true);setInput(omSeconds(tenths));
-    if(ctx){schedule();m.timer=setInterval(schedule,25);}
-    else if(sound)setMessage('noAudio');
     if(!selected)try{localStorage.setItem(key,omSeconds(tenths));}catch(e){}
   }
   function close(){
