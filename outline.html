@@ -124,6 +124,8 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .footer-clock{flex-wrap:wrap;flex:1 1 220px;font-variant-numeric:tabular-nums}
 .footer-clock .bi-text{overflow-wrap:normal;white-space:nowrap}
 .plan-mobile-label{display:none}
+.plan-worker-heading{background:#E4EDF9;color:#174078}
+.plan-worker-heading th{padding:8px 12px;text-align:left;border-top:1px solid #c6d7ed;font-size:14px}
 .plan-table{min-width:900px}
 .plan-break-target{display:flex;flex-wrap:wrap;gap:8px;flex:0 1 auto}
 .plan-break-target>div{display:grid;align-content:center;gap:3px;min-width:130px;padding:8px 12px;border:1px solid #adbfda;border-radius:10px;background:#fff;color:#12306b}
@@ -192,7 +194,8 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
  .plan-table td:last-child button{width:100%;min-height:48px!important;font-size:15px!important}
  .plan-table td:last-child .plan-mobile-label,.plan-table td:nth-child(2) .plan-mobile-label{display:none}
  .plan-table .plan-mobile-label{display:block;font-size:11px;font-weight:600;color:#647084;margin-bottom:4px}
- .plan-table tr:has(td[colspan]){display:block}
+ .plan-table tr:has(td[colspan]),.plan-table tr.plan-worker-heading{display:block}
+ .plan-table tr.plan-worker-heading th{display:block}
 }
 @media(max-width:380px){.plan-actions{grid-template-columns:minmax(0,1fr)}.user-name{font-size:12px}.language-switch button{padding:6px}}
 
@@ -9008,6 +9011,11 @@ function WorkPlanScreen({
   const stamp_id = stamp.replace('(' + wd + ')', '(' + ['Minggu', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu'][now.getDay()] + ')');
   const wlist = Object.values(workers || {}).sort((a, b) => (a.order || 0) - (b.order || 0));
   const rows=workPlanTimeline(orders,proc.id,date,settings).filter(o=>!selectedPlanWorkerId||workPlanWorkerId(o)===selectedPlanWorkerId);
+  // Group only this list. Keep dispatch, permissions, progress and schedule math unchanged.
+  const personKeys=[...new Set(rows.map(workPlanWorkerId))];
+  const rank=new Map(wlist.map((w,i)=>[w.id,i]));
+  personKeys.sort((a,b)=>a===b?0:!a?1:!b?-1:(rank.get(a)??Infinity)-(rank.get(b)??Infinity)||a.localeCompare(b));
+  const displayRows=personKeys.flatMap(id=>rows.filter(o=>workPlanWorkerId(o)===id).sort((a,b)=>a._planStart-b._planStart||(a.order||0)-(b.order||0)));
   const nextRow = rows.filter(o=>['pending','running','paused'].includes(o.status))
     .sort((a,b)=>a._planStart-b._planStart)[0];
   const messageWorkerId=selectedPlanWorkerId||(nextRow?workPlanWorkerId(nextRow):'');
@@ -9071,7 +9079,7 @@ function WorkPlanScreen({
           <label style={{display:'flex',alignItems:'center',gap:8,fontWeight:700}}>
             <BiText value="担当者"/>
             <LocalizedSelect aria-label={t('担当者')} value={selectedPlanWorkerId} onChange={e=>setSelectedPlanWorkerId(e.target.value)} style={{minWidth:180,minHeight:44,fontSize:16}}>
-              <LocalizedOption value="">全員</LocalizedOption>
+              <LocalizedOption value="">全員（担当者別）</LocalizedOption>
               {wlist.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
             </LocalizedSelect>
           </label>
@@ -9129,7 +9137,7 @@ function WorkPlanScreen({
           flex: 1,
           minWidth: 0
         }}>
-              <NumBadge n={rows.indexOf(nextRow) + 1} size={36} />
+              <NumBadge n={displayRows.indexOf(nextRow) + 1} size={36} />
               <div>
                 <div style={{
               fontSize: 11,
@@ -9233,7 +9241,8 @@ function WorkPlanScreen({
               }}><TH k="作業開始" /></th>
             </tr></thead>
             <tbody>
-              <BiText value={rows.map((o, i) => {
+              <BiText value={displayRows.map((o, i) => {
+              const worker=workPlanWorkerId(o);
               const td = {
                 padding: '8px 8px',
                 fontSize: 13.5,
@@ -9248,7 +9257,10 @@ function WorkPlanScreen({
                 tgt = Number(o.targetBoxes) || 0;
               const pct = isTask ? o.status === 'done' ? 100 : 0 : tgt ? Math.min(100, Math.round(done / tgt * 100)) : 0;
               const late = o.status === 'done' && Number(o.kosu) > 0 && d < 0;
-              return <tr key={o.id} style={{
+              return <React.Fragment key={o.id}>
+              {!selectedPlanWorkerId&&(i===0||workPlanWorkerId(displayRows[i-1])!==worker)&&
+                <tr className="plan-worker-heading"><th colSpan={10} scope="rowgroup">{workers[worker]?.name||o.assignedWorkerName||o.workerName||t('未割当')}</th></tr>}
+              <tr style={{
                 background: isNext ? '#F2F6FD' : o.status === 'done' ? '#FAFBFC' : i % 2 ? '#F7F9FC' : '#fff',
                 opacity: o.status === 'done' ? .8 : 1
               }}>
@@ -9374,7 +9386,7 @@ function WorkPlanScreen({
                             <BiText value={t('作業開始')} />
                           </button>} />
                     </td>
-                  </tr>;
+                  </tr></React.Fragment>;
             })} />
               <BiText value={rows.length === 0 && <tr><td colSpan={10} style={{
                 padding: '44px',
