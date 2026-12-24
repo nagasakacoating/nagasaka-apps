@@ -2210,6 +2210,12 @@ const INDIVIDUAL_LABELS = {
    '終了時刻指定':['Batas waktu selesai','Horário de término','Chỉ định giờ kết thúc'],
    '終了まであと':['Waktu tersisa','Tempo restante','Thời gian còn lại'],
    '終了予定時刻になりました。':['Waktu selesai yang dijadwalkan telah tiba.','Chegou o horário previsto de término.','Đã đến giờ kết thúc dự kiến.'],
+   '担当者別の予定':['Jadwal per petugas','Plano por responsável','Lịch theo người phụ trách'],
+   '全員（担当者別）':['Semua (per petugas)','Todos (por responsável)','Tất cả (theo người phụ trách)'],
+   '作業終了時刻':['Jam selesai kerja','Hora de término do turno','Giờ kết thúc công việc'],
+   '共通休憩':['Istirahat umum','Pausas comuns','Giờ nghỉ chung'],
+   '他の作業または切替時間と重複しています。開始・終了時刻を確認してください。':['Bertumpang tindih dengan pekerjaan lain atau waktu pergantian. Periksa jam mulai dan selesai.','Há sobreposição com outro trabalho ou troca. Confira os horários.','Trùng với công việc hoặc thời gian chuyển đổi. Hãy kiểm tra giờ bắt đầu và kết thúc.'],
+   '休憩・ライン応援を除く作業時間を確保してください。':['Sediakan waktu kerja di luar istirahat dan Bantu Line.','Reserve tempo de trabalho fora das pausas e do apoio à linha.','Hãy dành thời gian làm việc ngoài giờ nghỉ và hỗ trợ chuyền.'],
    '個別指示を追加':['Tambah instruksi per petugas','Adicionar instrução individual','Thêm chỉ thị cá nhân'],
   '指示方法':['Cara memberi instruksi','Tipo de instrução','Cách giao việc'],
   '箱数から終了予定を出す':['Perkirakan waktu selesai dari jumlah kotak','Estimar o término pela quantidade de caixas','Dự tính giờ xong theo số thùng'],
@@ -7016,7 +7022,7 @@ function rowPlanMin(o) {
 /* 計画行に _planStart/_planEnd/_planMin を付与して返す */
 function workerScheduleBreaks(rows, order, settings) {
   const worker=order.assignedWorkerId;
-  const personal=worker&&rows.filter(r=>r.date===order.date&&r.assignedWorkerId===worker&&r.individualPlan).at(-1);
+  const personal=worker&&rows.filter(r=>r.date===order.date&&r.assignedWorkerId===worker&&r.individualPlan&&r.individualPlan.tailChangeover==null).at(-1);
   const common=(settings||DEFAULT_SETTINGS).breaks||[];
   const custom=personal?instructionBreaks(personal.individualPlan):[];
   return custom.length?custom:common;
@@ -7231,6 +7237,22 @@ function validWorkerBreakStarts(times) {
     return true;
   });
 }
+// Use the same timeline as the work screen; a suggestion never edits an existing order.
+function workerTailSuggestion(rows, workerId, shiftEnd, settings, date) {
+  if (!workerId || shiftEnd===null) return null;
+  const own=rows.filter(o=>workPlanWorkerId(o)===workerId&&o.status!=='archived').sort((a,b)=>a._planStart-b._planStart);
+  if (!own.length || own.some(o=>!Number.isFinite(o._planEnd) || o.kind!=='task' && !o.individualPlan && o.scheduleOverride?.mode!=='time' && !(Number(o.kosu)>0))) return null;
+  const last=own.reduce((a,o)=>o._planEnd>=a._planEnd?o:a);
+  const rests=last._planBreaks||[];
+  const supports=lineSupportBreaks(settings,date);
+  const start=addWork(Math.ceil(last._planEnd),0,[...rests,...supports]);
+  const available=instructionWorkMins(start,shiftEnd,[...rests,...supports]);
+  if (shiftEnd<=start || available<=0) return null;
+  const breakStarts=last.individualPlan?.breakStarts ?? last.scheduleOverride?.breakStarts ??
+    INDIVIDUAL_BREAK_MINS.map((minutes,i)=>rests.find(rest=>hm2min(rest.to)-hm2min(rest.from)===minutes&&
+      (i===0?hm2min(rest.from)<720:i===2?hm2min(rest.from)>=720:true))?.from||'');
+  return {workerId,from:min2hm(start),to:min2hm(shiftEnd),breakStarts,inheritedBreaks:rests,tail:true,last};
+}
 function supportsIndividualPlan(procId) {
   return procId === 'p1' || procId === 'p2';
 }
@@ -7238,6 +7260,7 @@ function instructionMinute(value) {
   return /^([01]\d|2[0-3]):[0-5]\d$/.test(value || '') ? hm2min(value) : null;
 }
 function instructionBreaks(plan) {
+  if (Array.isArray(plan.inheritedBreaks)) return plan.inheritedBreaks;
   return INDIVIDUAL_BREAK_MINS.flatMap((duration, i) => {
     const from = instructionMinute(plan.breakStarts?.[i]);
     return from === null ? [] : [{from:min2hm(from),to:min2hm(from+duration)}];
@@ -9484,8 +9507,8 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
   const assigned = current?.status && current.status !== 'pending';
   const saved = existing?.individualPlan;
   const [instructionDate,setInstructionDate] = useState(existing?.date || date);
-  const [mode,setMode] = useState(saved?.mode || (gap?'time':'quantity'));
-  const [hinban,setHinban] = useState(existing?.hinban || '');
+  const [mode,setMode] = useState(saved?.mode || (gap?.to?'time':'quantity'));
+  const [hinban,setHinban] = useState(existing?.hinban || gap?.hinban || '');
   const [productSource,setProductSource] = useState(saved?.freeText ? 'text' : 'master');
   const [workName,setWorkName] = useState(saved?.freeText ? existing?.hinban || '' : '');
   const [workerId,setWorkerId] = useState(existing?.assignedWorkerId || gap?.workerId || '');
@@ -9495,11 +9518,15 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
   const [editedBreakStarts,setBreakStarts] = useState(null);
   const breakStarts = editedBreakStarts ?? saved?.breakStarts ?? (gap?.workerId===workerId ? gap?.breakStarts : null) ??
     (proc.id==='p2' ? workerBreakSetting(settings,workerId) : null) ?? INDIVIDUAL_BREAK_STARTS;
-  useEffect(()=>{onDraftRest?.({id:existing?.id,date:instructionDate,workerId,breakStarts});},[instructionDate,workerId,breakStarts,existing?.id]);
+  const [editedTailRests,setEditedTailRests]=useState(false);
+  const inheritedBreaks=!editedTailRests?(saved?.inheritedBreaks??(gap?.tail&&gap.workerId===workerId?gap.inheritedBreaks:null)):null;
+  const tailInstruction=saved?.tailChangeover!=null||!!gap?.tail;
+  useEffect(()=>{onDraftRest?.({id:existing?.id,date:instructionDate,workerId,breakStarts,tailInstruction});},[instructionDate,workerId,breakStarts,existing?.id,tailInstruction]);
   const [remaining,setRemaining] = useState('');
   const [quantityChanged,setQuantityChanged] = useState(false);
   const [error,setError] = useState('');
   const [busy,setBusy] = useState(false);
+  const [tailChangeover,setTailChangeover] = useState(saved?.tailChangeover ?? (gap?.tail ? false : null));
   const pending = useRef(false);
   const savedRemaining = current?.individualPlan?.hasQuantity ? Math.max(0, current.targetBoxes-(Number(current.doneBoxes)||0)) : '';
   const boxes = mode==='time' ? '' : quantityChanged ? remaining : savedRemaining;
@@ -9510,12 +9537,12 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
   const item = freeText ? {} : master[hinban] || {};
   const standardOrder=withMasterKosu({hinban,procId:proc.id,kosu,individualPlan:{freeText},status:assigned?'running':'pending'},master);
   const effectiveKosu=standardOrder.kosu;
-  const plan = {mode,from,to:mode==='time'?to:'',breakStarts,hasQuantity:actualRemaining!==null,freeText};
+  const plan = {mode,from,to:mode==='time'?to:'',breakStarts,hasQuantity:actualRemaining!==null,freeText,...(tailChangeover!==null?{tailChangeover}: {}),...(inheritedBreaks?{inheritedBreaks}: {})};
   const dateRows=Object.values(orders).filter(o=>o.date===instructionDate&&o.procId===proc.id&&o.id!==existing?.id);
   const priorRows=dateRows.filter(o=>o.status!=='archived').sort((a,b)=>(a.order||0)-(b.order||0));
   const personalRows=[...priorRows,{date:instructionDate,assignedWorkerId:workerId,individualPlan:{breakStarts}}];
-  const priorTimeline=buildTimeline(priorRows,settings,personalRows);
-  const workerTimeline=priorTimeline.filter(o=>o.assignedWorkerId===workerId).sort((a,b)=>a._planStart-b._planStart);
+  const priorTimeline=buildTimeline(priorRows,settings,tailInstruction?priorRows:personalRows);
+  const workerTimeline=priorTimeline.filter(o=>workPlanWorkerId(o)===workerId).sort((a,b)=>a._planStart-b._planStart);
   const requestedStart=instructionMinute(from);
   const previous=workerTimeline.filter(o=>o._planEnd<=requestedStart).at(-1);
   const following=workerTimeline.find(o=>o._planStart>=requestedStart);
@@ -9524,7 +9551,7 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
   const insertionOrder=insertionNext?((Number(insertionNext.order)||0)+(insertionIndex>0?Number(priorTimeline[insertionIndex-1].order)||0:(Number(insertionNext.order)||0)-10))/2:null;
   const nextStart=previous?addWork(Math.ceil(previous._planEnd)+5,0,[...instructionBreaks({breakStarts}),...lineSupportBreaks(settings,instructionDate)]):null;
   const destinationOrder=(dateRows.length?Math.max(...dateRows.map(o=>Number(o.order)||0)):0)+10;
-  const draft = {date:instructionDate,procId:proc.id,procName:proc.ja,order:existing&&instructionDate===existing.date?(existing.order??nextOrder):instructionDate===date&&!existing?(insertionOrder??nextOrder):destinationOrder,
+  const draft = {date:instructionDate,procId:proc.id,procName:proc.ja,order:existing&&instructionDate===existing.date?(existing.order??nextOrder):instructionDate===date&&!existing&&!gap?.tail?(insertionOrder??nextOrder):destinationOrder,
     hinban:instructionName,hinbanName:item.name||'',partNo:item.partNo||'',assignedWorkerId:workerId,assignedWorkerName:workers[workerId]?.name||'',
     kosu:Number(effectiveKosu),capacity:freeText?1:capacityOf(item,proc.id),individualPlan:plan};
   const people = Object.values(workers).filter(w=>w.name?.trim()).sort((a,b)=>(a.order||0)-(b.order||0));
@@ -9545,7 +9572,10 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
     if (!timesValid) return setError('作業の開始・終了時刻を確認してください。');
     const planned=instructionForecast({...draft,targetBoxes:(actualRemaining??0)+done},undefined,settings);
     const plannedEnd=mode==='time'?end:planned.finish;
-    if(!assigned&&(plannedEnd===null||workerTimeline.some(o=>start<Math.ceil(o._planEnd)+5&&plannedEnd+5>o._planStart)))return setError('他の作業と時間が重複しています。切替5分を含めて開始・終了時刻を確認してください。');
+    const before=tailChangeover===false?0:5;
+    const occ=[...instructionForecast(draft,undefined,settings).breaks,...lineSupportBreaks(settings,instructionDate)];
+    if(!assigned&&(plannedEnd===null||workerTimeline.some(o=>start<(tailChangeover===null?Math.ceil(o._planEnd)+5:addWork(Math.ceil(o._planEnd),before,occ))&&plannedEnd+5>o._planStart)))return setError('他の作業または切替時間と重複しています。開始・終了時刻を確認してください。');
+    if (tailChangeover!==null && mode==='time' && instructionWorkMins(start,end,occ)<=0) return setError('休憩・ライン応援を除く作業時間を確保してください。');
     if (!validQuantity || mode==='quantity'&&(actualRemaining===null || !assigned && actualRemaining===0)) return setError('残り箱数を確認してください。');
     if (!validCost) return setError('1箱工数を入力してください。');
     if (!breaksValid) return setError('休憩の順番と時刻を確認してください。');
@@ -9562,7 +9592,7 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
       setBusy(false);
     }
   }
-  const editRest = (i,value) => setBreakStarts(INDIVIDUAL_BREAK_MINS.map((_,j)=>j===i?value:(breakStarts[j]||'')));
+  const editRest = (i,value) => {setEditedTailRests(true);setBreakStarts(INDIVIDUAL_BREAK_MINS.map((_,j)=>j===i?value:(breakStarts[j]||'')));};
   function canStartRestAtFinish(i, duration) {
     if (preview?.finish == null || preview.finish+duration>1440 || preview.finish===1440) return false;
     const earlier=breakStarts.slice(0,i).map((value,j)=>instructionMinute(value)===null ? 0 : hm2min(value)+INDIVIDUAL_BREAK_MINS[j]);
@@ -9594,6 +9624,13 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
         <LocalizedOption value="quantity">数量指定</LocalizedOption>
         <LocalizedOption value="time">終了時刻指定</LocalizedOption>
       </LocalizedSelect></IndividualField>
+      {tailChangeover!==null&&<label style={{display:'flex',alignItems:'center',gap:8}}>
+        <input type="checkbox" checked={tailChangeover} disabled={assigned||busy} onChange={e=>{
+          const checked=e.target.checked;setTailChangeover(checked);
+          const anchor=gap?.last || previous;
+          if(anchor){const at=addWork(Math.ceil(anchor._planEnd),checked?5:0,[...instructionForecast(draft,undefined,settings).breaks,...lineSupportBreaks(settings,instructionDate)]);if(at<1440)setFrom(min2hm(at));}
+        }}/><BiText value="切替5分を入れる" other="Tambahkan 5 menit pergantian"/>
+      </label>}
       <IndividualField label="開始予定"><LocalizedInput type="time" value={from} onChange={e=>setFrom(e.target.value)}/>{!assigned&&nextStart!==null&&nextStart<1440&&<button type="button" onClick={()=>setFrom(min2hm(nextStart))}>前の作業の後から開始　{min2hm(nextStart)}</button>}</IndividualField>
       {mode==='time'&&<IndividualField label="終了時刻"><LocalizedInput type="time" value={to} onChange={e=>setTo(e.target.value)}/></IndividualField>}
       {mode==='quantity'&&<IndividualField label="残り箱数"><LocalizedInput type="number" min="0" step="1" value={boxes} onChange={e=>{
@@ -9602,7 +9639,7 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
       <IndividualField label={freeText?'1箱工数（分・任意）':'1箱工数（分）'}><LocalizedInput type="number" min="0.01" step="any" disabled={assigned||!freeText} value={effectiveKosu} onChange={e=>setKosu(e.target.value)}/>{!assigned&&!freeText&&<small><BiText value="マスターの工数を使用します。"/></small>}</IndividualField>
     </div>
     <fieldset>
-      <legend><BiText value="本人の休憩開始時刻"/></legend>
+      <legend><BiText value="本人の休憩開始時刻"/></legend>{inheritedBreaks?.length>0&&<small>{inheritedBreaks.map(o=>o.from+"〜"+o.to).join("　")}</small>}
       <div className="individual-grid">
         {INDIVIDUAL_BREAK_MINS.map((duration,i)=><IndividualField key={i} label={['午前休憩（10分）','昼休憩（60分）','午後休憩（10分）'][i]}>
           <LocalizedInput type="time" value={breakStarts[i]} onChange={e=>editRest(i,e.target.value)}/>
@@ -9667,6 +9704,8 @@ function SchedulePlanner({
   const [addH, setAddH] = useState('');
   const [addQty, setAddQty] = useState('');
   const [addW, setAddW] = useState('');
+  const [plannerWorker,setPlannerWorker]=useState('');
+  const [shiftFinish,setShiftFinish]=useState('17:00');
   const [pick, setPick] = useState(false);
   const [mode, setMode] = useState('item'); /* item=製品の行 / task=作業の行 */
   const [addTask, setAddTask] = useState('');
@@ -9684,10 +9723,21 @@ function SchedulePlanner({
   const plannerNow = useNow();
   const wlist = Object.values(workers || {}).sort((a, b) => (a.order || 0) - (b.order || 0));
   const raw = Object.values(orders || {}).filter((o) => o.procId === proc.id && o.date === date).sort((a, b) => (a.order || 0) - (b.order || 0));
-  const draftRest=individualEditor&&individualDraft?.workerId&&individualDraft.date===date?individualDraft:null;
+  const draftRest=individualEditor&&!individualDraft?.tailInstruction&&individualDraft?.workerId&&individualDraft.date===date?individualDraft:null;
   const previewRows=draftRest?[...raw.filter(o=>o.id!==draftRest.id),{id:'__draft_rest',date,assignedWorkerId:draftRest.workerId,individualPlan:{breakStarts:draftRest.breakStarts}}]:raw;
   const rows = buildTimeline(raw, settings, previewRows);
-  const gaps=wlist.flatMap(w=>{const list=rows.filter(o=>o.assignedWorkerId===w.id).sort((a,b)=>a._planStart-b._planStart);return list.slice(1).flatMap((next,i)=>{const prev=list[i];const rests=prev._planBreaks||[];const blocks=[...rests,...lineSupportBreaks(settings,date)];const start=addWork(Math.ceil(prev._planEnd)+5,0,blocks);const end=Math.floor(next._planStart)-5;return end>start&&instructionWorkMins(start,end,blocks)>0?[{workerId:w.id,name:w.name,from:min2hm(start),to:min2hm(end),breakStarts:rests.slice(0,3).map(b=>b.from)}]:[];});});
+  const selectableWorkers=wlist.filter(w=>w.name?.trim());
+  const personKeys=[...new Set(rows.map(workPlanWorkerId))].sort((a,b)=>{
+    if(!a||!b)return !a?1:-1;
+    const ai=selectableWorkers.findIndex(w=>w.id===a),bi=selectableWorkers.findIndex(w=>w.id===b);
+    return (ai<0?Infinity:ai)-(bi<0?Infinity:bi)||a.localeCompare(b);
+  });
+  const personName=id=>workers[id]?.name||rows.find(o=>workPlanWorkerId(o)===id)?.assignedWorkerName||rows.find(o=>workPlanWorkerId(o)===id)?.workerName||t('未割当');
+  const visibleRows=personKeys.filter(id=>!plannerWorker||(plannerWorker==='__unassigned'?!id:id===plannerWorker))
+    .flatMap(id=>rows.filter(o=>workPlanWorkerId(o)===id).sort((a,b)=>a._planStart-b._planStart||(a.order||0)-(b.order||0)));
+  const tail=workerTailSuggestion(rows,plannerWorker,instructionMinute(shiftFinish),settings,date);
+  const lastProducts=tail?[...new Set(visibleRows.filter(o=>o.kind!=='task'&&!o.individualPlan?.freeText&&master[o.hinban]&&o.hinban!==tail.last.hinban).map(o=>o.hinban).reverse())].slice(0,4):[];
+  const gaps=wlist.filter(w=>!plannerWorker||plannerWorker===w.id).flatMap(w=>{const list=rows.filter(o=>workPlanWorkerId(o)===w.id).sort((a,b)=>a._planStart-b._planStart);return list.slice(1).flatMap((next,i)=>{const prev=list[i];const rests=prev._planBreaks||[];const blocks=[...rests,...lineSupportBreaks(settings,date)];const start=addWork(Math.ceil(prev._planEnd)+5,0,blocks);const end=Math.floor(next._planStart)-5;return end>start&&instructionWorkMins(start,end,blocks)>0?[{workerId:w.id,name:w.name,from:min2hm(start),to:min2hm(end),breakStarts:rests.slice(0,3).map(b=>b.from)}]:[];});});
   const col = db.collection('workOrders');
   async function run(fn) {
     if (busy) return;
@@ -9773,12 +9823,14 @@ function SchedulePlanner({
     setAddTask('');
     setAddDur('');
   }
-  async function move(i, dir) {
-    let j=i+dir;
-    while (rows[j]?.individualPlan) j+=dir;
-    if (!rows[j] || rows[i].individualPlan) return;
-    const a = rows[i],
-      bb = rows[j];
+  function moveTarget(o, dir) {
+    const own=rows.filter(r=>workPlanWorkerId(r)===workPlanWorkerId(o));
+    const other=own[own.findIndex(r=>r.id===o.id)+dir];
+    return o.status==='pending'&&!o.individualPlan&&other?.status==='pending'&&!other.individualPlan?other:null;
+  }
+  async function move(a, dir) {
+    const bb=moveTarget(a,dir);
+    if (!bb) return;
     await run(async () => {
       await col.doc(a.id).update({
         order: bb.order || 0
@@ -9888,7 +9940,7 @@ function SchedulePlanner({
       }
     });
   }
-  const planMin = rows.reduce((a, o) => a + o._planMin, 0);
+  const planMin = visibleRows.reduce((a, o) => a + o._planMin, 0);
   const th = {
     padding: '7px 8px',
     fontSize: 12,
@@ -9904,6 +9956,11 @@ function SchedulePlanner({
     borderBottom: '1px solid ' + LINE,
     whiteSpace: 'normal'
   };
+  function showIndividualEditor(data) {
+    setIndividualDraft(null);
+    setIndividualEditor(data);
+    requestAnimationFrame(()=>document.getElementById('individual-instruction-editor')?.scrollIntoView({block:'start'}));
+  }
   // Androidのソフトキーボードの確定(→/Enter)は入力終了のみとし、行追加は専用ボタンで行う。
   function finishPlannerInput(e) {
     if (e.key !== 'Enter' || e.nativeEvent?.isComposing || e.isComposing) return;
@@ -10041,7 +10098,7 @@ function SchedulePlanner({
           fontWeight: 700,
           whiteSpace: 'normal'
         }}>＋ <BiText value={t('行を追加')} /></button>} />
-          <button type="button" onClick={()=>setIndividualEditor({})} disabled={busy||!!individualEditor}
+          <button type="button" onClick={()=>showIndividualEditor(wlist.some(w=>w.id===plannerWorker)?{gap:{workerId:plannerWorker}}:{})} disabled={busy||!!individualEditor||!!regularEdit}
             style={{minHeight:46,padding:'0 16px',borderRadius:8,background:'#15532f',color:'#fff',fontWeight:700}}>
             <BiText value="個別指示を追加"/>
           </button>
@@ -10068,6 +10125,25 @@ function SchedulePlanner({
           whiteSpace: 'normal'
         }}>⏰ <BiText value={t('始業・休憩設定')} /></button>
         </div>
+        <section className="individual-card" aria-label="担当者別の予定" style={{marginBottom:12}}>
+          <div style={{display:'flex',flexWrap:'wrap',gap:12,alignItems:'end'}}>
+            <IndividualField label="担当者別の予定"><LocalizedSelect value={plannerWorker} disabled={!!individualEditor||!!regularEdit||busy}
+              onChange={e=>{const id=e.target.value;setPlannerWorker(id);setAddW(wlist.some(w=>w.id===id)?id:'');}}>
+              <LocalizedOption value="">全員（担当者別）</LocalizedOption>
+              {selectableWorkers.map(w=><option key={w.id} value={w.id}>{w.name}</option>)}
+              <LocalizedOption value="__unassigned">未割当</LocalizedOption>
+            </LocalizedSelect></IndividualField>
+            {selectableWorkers.some(w=>w.id===plannerWorker)&&<IndividualField label="作業終了時刻"><LocalizedInput type="time" value={shiftFinish}
+              disabled={!!individualEditor||!!regularEdit||busy} onChange={e=>setShiftFinish(e.target.value)}/></IndividualField>}
+          </div>
+          {tail&&<div style={{marginTop:10,display:'flex',flexWrap:'wrap',gap:8,alignItems:'center'}}>
+            <strong>{tail.from}〜{tail.to}</strong>
+            <button type="button" disabled={busy||!!individualEditor||!!regularEdit} onClick={()=>showIndividualEditor({gap:tail})}><BiText value="終業までの作業を追加" other="Tambah pekerjaan hingga akhir jam kerja"/></button>
+            {lastProducts.map(h=><button type="button" key={h} disabled={busy||!!individualEditor||!!regularEdit} onClick={()=>showIndividualEditor({gap:{...tail,hinban:h}})}>
+              {h}　<BiText value="を再開" other="Lanjutkan"/>
+            </button>)}
+          </div>}
+        </section>
         {proc.id==='p2'&&<button type="button" onClick={()=>{setWorkerBreakOpen(true);requestAnimationFrame(()=>document.getElementById('worker-break-settings')?.scrollIntoView({block:'start'}));}}><BiText value="担当者別の休憩設定"/></button>}
         {workerBreakOpen&&proc.id==='p2'&&<WorkerBreakSettings proc={proc} settings={settings} workers={workers} onClose={()=>setWorkerBreakOpen(false)}/>}
         <LineSupportSchedule key={proc.id+'-'+date} proc={proc} date={date} settings={settings} onEditBreaks={()=>setShiftOpen(true)}/>
@@ -10090,21 +10166,21 @@ function SchedulePlanner({
         color: '#5A6472',
         marginBottom: 8
       }}>
-          <BiText value={rows.length} /><BiText value={" \u884C\u3000/\u3000"} /><BiText value={b('予定時間')} /> <b style={{
+          <BiText value={visibleRows.length} /><BiText value={" \u884C\u3000/\u3000"} /><BiText value={b('予定時間')} /> <b style={{
           color: NAVY
         }}><BiText value={Math.round(planMin)} /> <BiText value={t('分')} /></b>
           　/　<BiText value={b('始業時刻')} /> <b style={{
           color: NAVY
         }}><BiText value={(settings || DEFAULT_SETTINGS).startTime} /></b>
-          <BiText value={rows.length > 0 && <>　/　<BiText value={b('終業見込み')} /> <b style={{
+          <BiText value={visibleRows.length > 0 && <>　/　<BiText value={b('終業見込み')} /> <b style={{
             color: NAVY
-          }}><BiText value={min2hm(Math.max(...rows.map(row=>row._planEnd)))} /></b></>} />
+          }}><BiText value={min2hm(Math.max(...visibleRows.map(row=>row._planEnd)))} /></b></>} />
           <div style={{
           fontSize: 11.5,
           color: '#8A93A0',
           marginTop: 3
         }}>
-            <BiText value={b('休憩')} />：<BiText value={(draftRest?instructionBreaks({breakStarts:draftRest.breakStarts}):mergeWorkBreaks([...((settings || DEFAULT_SETTINGS).breaks||[]),...raw.flatMap(o=>o.individualPlan?instructionBreaks(o.individualPlan):[])])).map(x=>`${x.from}-${x.to}`).join('　') || 'なし'} />
+            <BiText value={b(plannerWorker?'休憩':'共通休憩')} />：<BiText value={(draftRest?instructionBreaks({breakStarts:draftRest.breakStarts}):(plannerWorker ? mergeWorkBreaks(visibleRows.flatMap(o=>o._planBreaks||[])) : ((settings||DEFAULT_SETTINGS).breaks||[]))).map(x=>`${x.from}-${x.to}`).join('　') || 'なし'} />
           </div>
         </div>
         <div style={{
@@ -10154,7 +10230,8 @@ function SchedulePlanner({
               }}><BiText value={"\u64CD\u4F5C"} /></th>
             </tr></thead>
             <tbody>
-              <BiText value={rows.map((o, i) => {
+              <BiText value={visibleRows.map((o, i) => {
+              const worker=workPlanWorkerId(o);
               const m = o.individualPlan?.freeText ? {} : master[o.hinban] || {};
               const locked = o.status !== 'pending';
               const individual = o.individualPlan;
@@ -10164,7 +10241,10 @@ function SchedulePlanner({
               const gapRests=scheduleOverlaps(o._planGapStart??o._planStart,o._planStart,o._planBreaks||[]);
               const gapSupports=scheduleOverlaps(o._planGapStart??o._planStart,o._planStart,lineSupportBreaks(settings,o.date));
               const visibleSupports=scheduleOverlaps(o._planStart,o._planEnd,lineSupportBreaks(settings,o.date));
-              return <tr key={o.id} style={{
+              return <React.Fragment key={o.id}>
+              {(i===0||workPlanWorkerId(visibleRows[i-1])!==worker)&&<tr><th scope="rowgroup" colSpan={9}
+                style={{padding:'8px 12px',textAlign:'left',background:'#E4EDF9',color:NAVY,borderTop:'1px solid '+LINE}}>{personName(worker)}</th></tr>}
+              <tr style={{
                 background: i % 2 ? '#F7F9FC' : '#fff'
               }}>
                     <td style={{
@@ -10256,7 +10336,7 @@ function SchedulePlanner({
                         {individual&&<button type="button" onClick={()=>{setIndividualDraft(null);setIndividualEditor(o);requestAnimationFrame(()=>document.getElementById("individual-instruction-editor")?.scrollIntoView({block:"start",behavior:"smooth"}));}} disabled={busy||o.status==='done'}
                           style={{padding:'5px 8px',borderRadius:6,background:'#EAF2FF',color:NAVY,fontWeight:700}}><BiText value="編集"/></button>}
                         {!individual&&<button type="button" disabled={busy||!!individualEditor||!!regularEdit||o.status==='done'} onClick={()=>{openRegularEdit(o);requestAnimationFrame(()=>document.querySelector('.individual-editor')?.scrollIntoView({block:'start'}));}} style={{padding:'5px 8px',borderRadius:6,background:'#EAF2FF',color:NAVY,fontWeight:700}}><BiText value="編集"/></button>}
-                        {!individual&&<button onClick={() => move(i, -1)} disabled={busy || !rows.slice(0,i).some(row=>!row.individualPlan)} style={{
+                        {!individual&&<button onClick={() => move(o, -1)} disabled={busy||!!individualEditor||!!regularEdit||!moveTarget(o,-1)} style={{
                       width: 30,
                       height: 32,
                       borderRadius: 6,
@@ -10266,13 +10346,13 @@ function SchedulePlanner({
                       fontSize: 13,
                       fontWeight: 700
                     }}>↑</button>}
-                        {!individual&&<button onClick={() => move(i, 1)} disabled={busy || !rows.slice(i+1).some(row=>!row.individualPlan)} style={{
+                        {!individual&&<button onClick={() => move(o, 1)} disabled={busy||!!individualEditor||!!regularEdit||!moveTarget(o,1)} style={{
                       width: 30,
                       height: 32,
                       borderRadius: 6,
                       border: '1px solid ' + LINE,
                       background: '#fff',
-                      color: i === rows.length - 1 ? '#C7CDD6' : NAVY,
+                      color: !moveTarget(o,1) ? '#C7CDD6' : NAVY,
                       fontSize: 13,
                       fontWeight: 700
                     }}>↓</button>}
@@ -10287,9 +10367,9 @@ function SchedulePlanner({
                     }}>×</button>
                       </div>
                     </td>
-                  </tr>;
+                  </tr></React.Fragment>;
             })} />
-              <BiText value={rows.length === 0 && <tr><td colSpan={9} style={{
+              <BiText value={visibleRows.length === 0 && <tr><td colSpan={9} style={{
                 padding: '40px',
                 textAlign: 'center',
                 color: '#9AA3AF',
