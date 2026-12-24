@@ -13534,7 +13534,7 @@ function App() {
   }
   updateContext.current={view,user,ready,adminRequest,scanHome};
   useEffect(()=>{
-    let stopped=false,checking=false,navigating=false,awaitingSave=false;
+    let stopped=false,checking=null,navigating=false,awaitingSave=false;
     let lastActivity=Date.now(),activityCount=0;
     const activity=()=>{lastActivity=Date.now();activityCount++;};
     const safeView=()=>{
@@ -13556,20 +13556,29 @@ function App() {
     async function check(manual=false){
       if(stopped||navigating)return;
       if(!allowed(manual)){if(manual)defer(true);return;}
-      if(checking)return;
-      checking=true;
+      if(checking){
+        if(!manual||!checking.lookup)return;
+        checking.lookup.abort();
+      }
+      const job={lookup:null};
+      checking=job;
       const initialActivity=activityCount,initialView=updateContext.current.view;
       let timeout;
-      if(manual)report('更新確認中');
       try{
         const url=new URL(location.href);
-        const controller=new AbortController();
-        // A stalled network should not leave the update button waiting indefinitely.
-        timeout=setTimeout(()=>controller.abort(),7000);
-        const latest=await outlineLatestBuild(url,controller.signal);
-        clearTimeout(timeout);
-        if(latest===OUTLINE_BUILD){report('最新版');return;}
-        const stillSafe=()=>!stopped&&allowed(manual)&&activityCount===initialActivity&&updateContext.current.view===initialView;
+        // Like the management app, a button click goes straight to a fresh page.
+        // Only the periodic check needs to know whether a release changed.
+        if(!manual){
+          const controller=new AbortController();
+          job.lookup=controller;
+          timeout=setTimeout(()=>controller.abort(),7000);
+          const latest=await outlineLatestBuild(url,controller.signal);
+          clearTimeout(timeout);
+          job.lookup=null;
+          if(stopped||checking!==job)return;
+          if(latest===OUTLINE_BUILD){report('最新版');return;}
+        }
+        const stillSafe=()=>!stopped&&checking===job&&allowed(manual)&&activityCount===initialActivity&&updateContext.current.view===initialView;
         if(!stillSafe()){defer(manual);return;}
         report('保存確認中');
         awaitingSave=true;
@@ -13583,9 +13592,14 @@ function App() {
         navigating=true;
         location.replace(url.href);
       }catch(e){
-        navigating=false;report('更新確認失敗：'+e.message);
-        if(manual)showBiDialog('alert','更新できません。通信と保存状況を確認してください。');
-      }finally{clearTimeout(timeout);awaitingSave=false;checking=false;}
+        if(!stopped&&checking===job){
+          navigating=false;report('更新確認失敗：'+e.message);
+          if(manual)showBiDialog('alert','更新できません。通信と保存状況を確認してください。');
+        }
+      }finally{
+        clearTimeout(timeout);
+        if(checking===job){awaitingSave=false;checking=null;}
+      }
     }
     const beforeUnload=event=>{
       if(navigating||(safeView()&&!awaitingSave&&navigator.onLine))return;
@@ -13600,7 +13614,7 @@ function App() {
     updateCheck.current=()=>check(true);
     const timer=setInterval(check,60000);
     return()=>{
-      stopped=true;clearInterval(timer);updateCheck.current=null;
+      stopped=true;checking?.lookup?.abort();clearInterval(timer);updateCheck.current=null;
       events.forEach(event=>document.removeEventListener(event,activity,true));
       window.removeEventListener('beforeunload',beforeUnload);
       document.removeEventListener('visibilitychange',visible);
