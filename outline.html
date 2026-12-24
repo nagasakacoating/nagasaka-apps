@@ -2228,6 +2228,9 @@ const INDIVIDUAL_LABELS = {
    '該当行へ移動':['Ke baris terkait','Ir à linha correspondente','Đi đến dòng liên quan'],
    '入力欄に戻る':['Kembali ke formulir','Voltar ao formulário','Quay lại biểu mẫu'],
    '終了予定を計算できません。数量・工数・時刻を確認してください。':['Waktu selesai tidak dapat dihitung. Periksa jumlah, standar, dan jam.','Não é possível calcular o término. Confira quantidade, padrão e horário.','Không tính được giờ kết thúc. Hãy kiểm tra số lượng, định mức và giờ.'],
+   '数量を保存':['Simpan jumlah','Salvar quantidade','Lưu số lượng'],
+   '続きの開始を合わせる':['Sesuaikan mulai pekerjaan lanjutan','Ajustar início da continuação','Điều chỉnh giờ bắt đầu công việc tiếp theo'],
+   '続きの終了時刻も確認してください。':['Periksa juga jam selesai pekerjaan lanjutan.','Confira também o horário final da continuação.','Hãy kiểm tra cả giờ kết thúc công việc tiếp theo.'],
    '続きから登録する':['Tambah jadwal lanjutan','Adicionar próximo trabalho','Thêm lịch tiếp theo'],
    '担当者別の予定':['Jadwal per petugas','Plano por responsável','Lịch theo người phụ trách'],
    '全員（担当者別）':['Semua (per petugas)','Todos (por responsável)','Tất cả (theo người phụ trách)'],
@@ -9544,7 +9547,7 @@ function IndividualInstructionEditor({existing, date, proc, settings, master, wo
   const [productSource,setProductSource] = useState(saved?.freeText ? 'text' : 'master');
   const [workName,setWorkName] = useState(saved?.freeText ? existing?.hinban || '' : '');
   const [workerId,setWorkerId] = useState(existing?.assignedWorkerId || gap?.workerId || '');
-  const [from,setFrom] = useState(saved?.from || gap?.from || settings?.startTime || DEFAULT_SETTINGS.startTime);
+  const [from,setFrom] = useState(gap?.align ? gap.from : saved?.from || gap?.from || settings?.startTime || DEFAULT_SETTINGS.startTime);
   const [to,setTo] = useState(saved?.to || gap?.to || '');
   const [kosu,setKosu] = useState(existing?.kosu || '');
   const [editedBreakStarts,setBreakStarts] = useState(null);
@@ -9770,6 +9773,7 @@ function SchedulePlanner({
   const [regularMode,setRegularMode]=useState('quantity'),[regularFrom,setRegularFrom]=useState(''),[regularTo,setRegularTo]=useState(''),[regularRests,setRegularRests]=useState([]),[regularSupports,setRegularSupports]=useState([]);
   const [individualDraft,setIndividualDraft]=useState(null);
   const [conflictFocus,setConflictFocus]=useState(null);
+  const [quantityEdit,setQuantityEdit]=useState(null);
   const plannerNow = useNow();
   const wlist = Object.values(workers || {}).sort((a, b) => (a.order || 0) - (b.order || 0));
   const raw = Object.values(orders || {}).filter((o) => o.procId === proc.id && o.date === date).sort((a, b) => (a.order || 0) - (b.order || 0));
@@ -9940,6 +9944,34 @@ function SchedulePlanner({
       targetBoxes: q
     }));
   }
+  async function saveDayQuantity(o, value) {
+    const qty=Number(value);
+    if(!Number.isSafeInteger(qty)||qty<=0||busy||o.date!==date)return;
+    await run(async()=>{
+      const ref=col.doc(o.id);
+      await db.runTransaction(async tx=>{
+        const snap=await tx.get(ref),current=snap.exists&&snap.data();
+        if(!current||current.date!==o.date||current.procId!==proc.id||current.status!=='pending'||current.kind==='task'||
+          current.targetBoxes!==quantityEdit?.baseQty||current.revision!==quantityEdit?.baseRev||
+          (current.individualPlan?.mode||current.scheduleOverride?.mode||'quantity')!=='quantity')
+          throw new Error('予定が変更されました。数量と作業状態を確認してください。');
+        tx.update(ref,{targetBoxes:qty,...(current.individualPlan?{revision:(current.revision||0)+1}:{})});
+      });
+      setQuantityEdit(null);
+    });
+  }
+  function tailAlignment(o, worker) {
+    if(!worker||o.status!=='pending'||o.individualPlan?.tailChangeover==null||
+      o.individualPlan.mode!=='time')return null;
+    const prior=rows.filter(r=>workPlanWorkerId(r)===worker&&(r.order||0)<(o.order||0));
+    const last=prior.reduce((a,r)=>!a||r._planEnd>=a._planEnd?r:a,null);
+    if(!last||last._planEnd<=last._planStart||!Number.isFinite(last._planEnd))return null;
+    const blocks=[...(o._planBreaks||[]),...lineSupportBreaks(settings,o.date)];
+    const start=addWork(Math.ceil(last._planEnd),o.individualPlan.tailChangeover?5:0,blocks);
+    const finish=instructionMinute(o.individualPlan.to);
+    if(start>=1440||start===o._planStart||finish===null)return null;
+    return {align:true,last,from:min2hm(start),needsEnd:start>=finish};
+  }
   async function setAssign(o, id) {
     const w = wlist.find((x) => x.id === id) || null;
     await run(() => col.doc(o.id).update({
@@ -10070,7 +10102,7 @@ function SchedulePlanner({
             color: '#4A5460',
             marginBottom: 5
           }}><BiText value={b('日付')} /></div>
-            <LocalizedInput type="date" value={date} disabled={!!individualEditor} onChange={(e) => setDate(e.target.value)} style={{
+            <LocalizedInput type="date" value={date} disabled={!!individualEditor} onChange={(e) => {setQuantityEdit(null);setDate(e.target.value);}} style={{
             width: 172,
             fontSize: 15
           }} /></div>
@@ -10207,8 +10239,8 @@ function SchedulePlanner({
           </div>
           {tail&&<div style={{marginTop:10,display:'flex',flexWrap:'wrap',gap:8,alignItems:'center'}}>
             <strong>{tail.from}〜{tail.to}</strong>
-            <button type="button" disabled={busy||!!individualEditor||!!regularEdit} onClick={()=>showIndividualEditor({gap:tail})}><BiText value="終業までの作業を追加" other="Tambah pekerjaan hingga akhir jam kerja"/></button>
-            {lastProducts.map(h=><button type="button" key={h} disabled={busy||!!individualEditor||!!regularEdit} onClick={()=>showIndividualEditor({gap:{...tail,hinban:h}})}>
+            <button type="button" disabled={busy||!!individualEditor||!!regularEdit||!!quantityEdit} onClick={()=>showIndividualEditor({gap:tail})}><BiText value="終業までの作業を追加" other="Tambah pekerjaan hingga akhir jam kerja"/></button>
+            {lastProducts.map(h=><button type="button" key={h} disabled={busy||!!individualEditor||!!regularEdit||!!quantityEdit} onClick={()=>showIndividualEditor({gap:{...tail,hinban:h}})}>
               {h}　<BiText value="を再開" other="Lanjutkan"/>
             </button>)}
           </div>}
@@ -10308,6 +10340,11 @@ function SchedulePlanner({
               const individual = o.individualPlan;
               const forecast = individual&&instructionForecast(o,new Date(plannerNow),settings);
               const isTask = o.kind === 'task';
+              const directQuantity=supportsIndividualPlan(proc.id)&&!locked&&!isTask&&
+                (individual?.mode||o.scheduleOverride?.mode||'quantity')==='quantity';
+              const quantityDraft=quantityEdit?.id===o.id?quantityEdit.value:null;
+              const waitingForQuantity=!!quantityEdit&&workPlanWorkerId(orders[quantityEdit.id]||{})===worker;
+              const align=supportsIndividualPlan(proc.id)?tailAlignment(o,worker):null;
               const visibleRests=scheduleOverlaps(o._planStart,o._planEnd,o._planBreaks||[]);
               const gapRests=scheduleOverlaps(o._planGapStart??o._planStart,o._planStart,o._planBreaks||[]);
               const gapSupports=scheduleOverlaps(o._planGapStart??o._planStart,o._planStart,lineSupportBreaks(settings,o.date));
@@ -10345,11 +10382,22 @@ function SchedulePlanner({
                       }}><BiText value="入力欄に戻る"/></button>}
                     </td>
                     <td style={td}>
-                      <BiText value={isTask ? '—' : individual ? forecast.remaining===null?'—':`${forecast.remaining} ${t('箱')}` : locked ? `${o.targetBoxes} ${t('箱')}` : <LocalizedInput type="number" min="1" defaultValue={o.targetBoxes} onBlur={(e) => setQty(o, e.target.value)} style={{
+                      {directQuantity?<div>
+                        <LocalizedInput aria-label={`${o.hinban} ${t('数量')}`} type="number" inputMode="numeric" min="1" step="1" enterKeyHint="done"
+                          value={quantityDraft??o.targetBoxes} disabled={busy||!!individualEditor||!!regularEdit}
+                          onChange={e=>setQuantityEdit(e.target.value===String(o.targetBoxes)?null:{id:o.id,value:e.target.value,baseQty:quantityEdit?.id===o.id?quantityEdit.baseQty:o.targetBoxes,baseRev:quantityEdit?.id===o.id?quantityEdit.baseRev:o.revision})}
+                          style={{width:84,fontSize:14,padding:'6px 8px'}}/>
+                        {quantityDraft!==null&&<div style={{display:'flex',flexWrap:'wrap',gap:4,marginTop:4}}>
+                          <button type="button" className="individual-primary" style={{padding:'4px 8px',minHeight:40}}
+                            disabled={busy||!!individualEditor||!!regularEdit||!Number.isSafeInteger(Number(quantityDraft))||Number(quantityDraft)<=0}
+                            onClick={()=>saveDayQuantity(o,quantityDraft)}><BiText value="数量を保存"/></button>
+                          <button type="button" disabled={busy} aria-label={t('キャンセル')} onClick={()=>setQuantityEdit(null)}>×</button>
+                        </div>}
+                      </div>:<BiText value={isTask ? '—' : individual ? forecast.remaining===null?'—':`${forecast.remaining} ${t('箱')}` : locked ? `${o.targetBoxes} ${t('箱')}` : <LocalizedInput type="number" min="1" defaultValue={o.targetBoxes} onBlur={(e) => setQty(o, e.target.value)} style={{
                     width: 84,
                     fontSize: 14,
                     padding: '6px 8px'
-                  }} />} />
+                  }} />} />}
                     </td>
                     <td style={{
                   ...td,
@@ -10374,6 +10422,12 @@ function SchedulePlanner({
                     fontSize: 11.5,
                     color: '#6B7480'
                   }}>→ <BiText value={min2hm(o._planEnd)} /></div>
+                      {align&&<div style={{marginTop:4}}>
+                        <button type="button" disabled={busy||!!individualEditor||!!regularEdit||waitingForQuantity}
+                          style={{minHeight:44,padding:'4px 8px',whiteSpace:'normal'}}
+                          onClick={()=>showIndividualEditor({...o,gap:align})}><BiText value="続きの開始を合わせる"/> {align.from}</button>
+                        {align.needsEnd&&<small style={{display:'block'}}><BiText value="続きの終了時刻も確認してください。"/></small>}
+                      </div>}
                       {forecast&&o.status!=='done'&&forecast.finish!==null&&<small><BiText value="終了見込み"/>　{min2hm(forecast.finish)}</small>}
                       {gapRests.length>0&&<small style={{display:"block"}}><BiText value="開始前の休憩"/>　{gapRests.map(rest=>rest.from+"〜"+rest.to).join("　")}</small>}
                       {gapSupports.length>0&&<small style={{display:"block"}}><BiText value="開始前のライン応援"/>　{gapSupports.map(rest=>rest.from+"〜"+rest.to).join("　")}</small>}
@@ -10447,7 +10501,7 @@ function SchedulePlanner({
                     </td>
                   </tr>
               {continuation&&<tr className="planner-continuation"><td colSpan={9} style={{padding:'8px 12px',background:'#f1f6fd',borderBottom:'1px solid '+LINE}}>
-                <button type="button" className="individual-primary" disabled={busy||!!individualEditor||!!regularEdit}
+                <button type="button" className="individual-primary" disabled={busy||!!individualEditor||!!regularEdit||waitingForQuantity}
                   onClick={()=>showIndividualEditor({gap:continuation})}
                   style={{minHeight:44,fontSize:14}}>
                   <BiText value="続きから登録する"/>　{continuation.from}〜{continuation.to}
