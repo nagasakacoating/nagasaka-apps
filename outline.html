@@ -568,6 +568,12 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .evaluation-auto{padding:12px 14px;background:#edf5ff;border-left:4px solid #12306b;border-radius:6px;margin-top:12px;line-height:1.7}.evaluation-auto p{margin:5px 0}.evaluation-note{font-size:14px;color:#475569;line-height:1.6;margin:8px 0}
 .evaluation-chart{display:flex;gap:8px;overflow-x:auto;padding:12px 0;align-items:stretch}.evaluation-chart>button{display:grid;grid-template-rows:auto 140px auto;flex:1;min-width:100px;max-width:180px;gap:6px;background:#fff}.evaluation-chart strong{font-size:18px}.evaluation-bar-area{height:140px;position:relative;display:flex;align-items:end;justify-content:center;border-bottom:1px solid #94a3b8}.evaluation-bar{width:36px;display:block;border-radius:5px 5px 0 0}.evaluation-standard-line{position:absolute;left:0;right:0;border-top:1px dashed #64748b}
 
+
+.simple-progress .hourly-head{grid-template-columns:minmax(190px,1.1fr) minmax(200px,1.3fr)}
+.simple-progress .hourly-clock{overflow-wrap:anywhere}.simple-progress .hourly-stats{row-gap:5px}
+.simple-progress .hourly-stats>span{white-space:normal}.simple-progress .hourly-sub{margin-top:2px}
+.simple-progress-more{margin:12px 0;min-height:38px}.evaluation-view-toggle{margin:0 0 8px;min-height:40px;font-weight:700}
+@media(max-width:600px){.simple-progress .hourly-head{grid-template-columns:minmax(0,1fr)}}
 .hourly-review{display:grid;gap:9px;margin-top:12px}
 .hourly-card{border:1px solid #cbd7e7;border-inline-start:4px solid #64748b;background:#fff;border-radius:12px;padding:10px 12px;min-width:0}
 .hourly-card[data-state="ahead"]{border-inline-start-color:#197244}.hourly-card[data-state="behind"]{border-inline-start-color:#b3261e}.hourly-card[data-state="missing"]{border-inline-start-color:#a15c06}
@@ -11845,6 +11851,16 @@ function ReportStartEditor({report}){
 
 /* 評価は標準時間÷実働時間。箱の完了時刻を基準に時間帯へ配賦する。 */
 const EVALUATION_TEXTS={
+ "作業ごとの進捗":["Kemajuan tiap pekerjaan", "Progresso por trabalho", "Tiến độ từng công việc"],
+ "時間帯別の詳細":["Rincian per rentang waktu", "Detalhes por horário", "Chi tiết theo khung giờ"],
+ "箱数と実働の表示に戻る":["Kembali ke jumlah dan waktu kerja", "Voltar a caixas e tempo de trabalho", "Trở lại số thùng và thời gian làm việc"],
+ "達成率＝（完了箱数 × 1箱の工数）÷ 実働時間 × 100。休憩・応援など、記録された停止時間は実働に含めません。":["Capaian = (kotak selesai × waktu standar per kotak) ÷ waktu kerja aktif × 100. Waktu berhenti yang tercatat, termasuk istirahat dan bantuan lini, tidak dihitung.", "Taxa = (caixas concluídas × tempo padrão por caixa) ÷ tempo ativo × 100. Pausas registradas, incluindo descanso e apoio à linha, ficam fora do tempo ativo.", "Tỷ lệ = (số thùng hoàn thành × công chuẩn mỗi thùng) ÷ thời gian làm việc thực tế × 100. Không tính thời gian dừng đã ghi, gồm nghỉ và hỗ trợ chuyền."],
+ "1箱の工数が未登録":["Waktu standar per kotak belum terdaftar", "Tempo padrão por caixa não cadastrado", "Chưa đăng ký công chuẩn mỗi thùng"],
+ "実働時間の記録なし":["Tidak ada catatan waktu kerja aktif", "Tempo de trabalho não registrado", "Chưa ghi nhận thời gian làm việc"],
+ "作業中（現在まで）":["Sedang bekerja (sampai sekarang)", "Em andamento (até agora)", "Đang làm (đến hiện tại)"],
+ "停止中（現在まで）":["Terhenti (sampai sekarang)", "Em pausa (até agora)", "Đang dừng (đến hiện tại)"],
+ "この期間に作業の記録はありません。":["Tidak ada catatan pekerjaan dalam periode ini.", "Não há registros de trabalho neste período.", "Không có ghi nhận công việc trong khoảng thời gian này."],
+ "完了箱数の記録なし":["Jumlah kotak selesai tidak tercatat", "Quantidade de caixas concluídas não registrada", "Chưa ghi số thùng hoàn thành"],
  "標準より{minutes}分早い":["Lebih cepat {minutes} menit", "{minutes} min mais rápido", "Nhanh hơn chuẩn {minutes} phút"],
  "標準より{minutes}分遅い":["Lebih lambat {minutes} menit", "{minutes} min mais lento", "Chậm hơn chuẩn {minutes} phút"],
  "標準どおり":["Sesuai standar", "Conforme o padrão", "Đúng chuẩn"],
@@ -12480,11 +12496,66 @@ function PeriodEvaluationCharts({prepared,rows,planRates,settingsByProc,scope,wo
   </section>;
 }
 
+function basicProgressRows(prepared,worker){
+  return prepared.flatMap(({order,segments})=>segments.flatMap((seg,index)=>{
+    if(worker&&seg.key!==worker)return [];
+    const isTask=order.kind==='task';
+    const count=Number(seg.row.doneBoxes);
+    const boxes=seg.row.doneBoxes!=null&&seg.row.doneBoxes!==''&&Number.isSafeInteger(count)&&count>=0?count:null;
+    const kosu=Number(seg.row.kosu)||Number(order.kosu)||0;
+    const provisional=!!order.evaluationProvisional&&index===segments.length-1;
+    const validTimes=seg.from>0&&seg.to>=seg.from;
+    const recorded=Number(seg.row.actMin);
+    const active=validTimes?evaluationActiveMs({pauses:order.pauses},seg.from,seg.to)/60000:
+      seg.row.actMin!==null&&seg.row.actMin!==undefined&&Number.isFinite(recorded)&&recorded>=0?recorded:null;
+    const rate=!isTask&&boxes!==null&&kosu>0&&active>0?evaluationNumber(boxes*kosu/active*100):null;
+    const pauses=validTimes?(order.pauses||[]).flatMap(p=>{
+      const kind=recordedPauseCategory(p),from=qrStamp(p.from),to=qrStamp(p.to);
+      if(!kind||!from||Math.min(seg.to,to||seg.to)<=Math.max(seg.from,from))return [];
+      return [{kind,from,to,ended:to>0&&to===qrStamp(order.endAt)&&!order.evaluationProvisional}];
+    }).sort((a,b)=>a.from-b.from):[];
+    return [{key:JSON.stringify([order.id,index]),product:(isTask?order.taskName:order.hinban)||'—',part:isTask?'':order.partNo,
+      proc:order.procName||order.procId,date:order.date,name:seg.name,from:seg.from,to:seg.to,provisional,state:order.evaluationWorkingStatus,boxes,kosu,active,rate,pauses,isTask}];
+  })).sort((a,b)=>a.date.localeCompare(b.date)||a.from-b.from);
+}
+function BasicProgressReview({prepared,worker,lang,all,showDate}){
+  const {t}=useLang(),tx=(key,values)=>evaluationText(key,lang,values);
+  const rows=React.useMemo(()=>basicProgressRows(prepared,worker),[prepared,worker]);
+  const [limit,setLimit]=useState(40);
+  const mins=value=>evaluationNumber(value)+' '+t('分');
+  const categories={rest:'休憩',support:'ライン応援',other:'その他停止'};
+  return <section className="evaluation-detail-section simple-progress" aria-label={tx('作業ごとの進捗')}>
+    <h3>{tx('作業ごとの進捗')}</h3>
+    <p className="evaluation-note">{tx('達成率＝（完了箱数 × 1箱の工数）÷ 実働時間 × 100。休憩・応援など、記録された停止時間は実働に含めません。')}</p>
+    {!rows.length&&<p>{tx('この期間に作業の記録はありません。')}</p>}
+    <div className="hourly-review">{rows.slice(0,limit).map(r=><article className="hourly-card" key={r.key} data-state={r.rate===null?'idle':r.rate>=100?'ahead':'behind'}>
+      <div className="hourly-head">
+        <div><div className="hourly-clock">{r.product}{r.part&&r.part!==r.product&&<span className="hourly-sub">　{r.part}</span>}</div>
+          <div className="hourly-sub">{[showDate&&r.date,r.name,all&&r.proc].filter(Boolean).join(' / ')}</div>
+          {(r.from>0||r.provisional)&&<div className="hourly-sub">{r.from>0&&evaluationClock(r.from)}{r.provisional?' → '+tx(r.state==='paused'?'停止中（現在まで）':'作業中（現在まで）'):r.to>=r.from&&r.to>0?' → '+evaluationClock(r.to):''}</div>}
+        </div>
+        <div className="hourly-stats">
+          {!r.isTask&&<span>{tx('完了箱数')} <strong>{r.boxes??'—'}</strong></span>}
+          <span>{tx('実働')} <strong>{r.active===null?'—':mins(r.active)}</strong></span>
+          {r.rate!==null&&<span>{tx('達成率')} <strong>{r.rate}%</strong></span>}
+          {!r.isTask&&r.boxes===null&&<span className="hourly-comparison">{tx('完了箱数の記録なし')}</span>}
+          {!r.isTask&&r.kosu<=0&&<span className="hourly-comparison">{tx('1箱の工数が未登録')}</span>}
+          {r.active===null&&<span className="hourly-comparison">{tx('実働時間の記録なし')}</span>}
+        </div>
+      </div>
+      {!!r.pauses.length&&<ul className="hourly-lines">{r.pauses.map((p,i)=><li key={i}>
+        <strong className="hourly-tag" data-kind={p.kind}>{tx(categories[p.kind])}</strong>
+        <span className="hourly-times">{tx('開始 {time}',{time:evaluationClock(p.from,true)})} → {p.to?tx(p.ended?'作業終了 {time}（再開なし）':'再開 {time}',{time:evaluationClock(p.to,true)}):tx('再開の記録なし')}</span>
+      </li>)}</ul>}
+    </article>)}</div>
+    {rows.length>limit&&<button type="button" className="simple-progress-more" onClick={()=>setLimit(limit+40)}>{t('もっと見る')} ({limit} / {rows.length})</button>}
+  </section>;
+}
 function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdminAction,adminUnlocked}) {
   const {lang,b,t}=useLang(),report=useReportStart();
   const today=evaluationDay(Date.now());
   const [mode,setMode]=useState('day'),[date,setDate]=useState(today),[path,setPath]=useState([]),[worker,setWorker]=useState(''),[all,setAll]=useState(false);
-  const [rows,setRows]=useState(null),[error,setError]=useState(''),[detail,setDetail]=useState(null);
+  const [rows,setRows]=useState(null),[error,setError]=useState(''),[detail,setDetail]=useState(null),[advanced,setAdvanced]=useState(false);
   const range=evaluationRange(mode,date),start=report.start&&report.start>evaluationDay(range.from)?report.start:evaluationDay(range.from),end=evaluationDay(range.to-1);
   useEffect(()=>{let active=true;setRows(null);setError('');
     if(start>end){setRows([]);return;}
@@ -12502,7 +12573,7 @@ function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdmin
   }
   const [evaluationNow,setEvaluationNow]=useState(Date.now());
   useEffect(()=>{const timer=setInterval(()=>setEvaluationNow(Date.now()),15000);return()=>clearInterval(timer);},[]);
-  const orders=React.useMemo(()=>(rows||[]).filter(o=>!o.excludeFromEvaluation&&(all||o.procId===proc.id)&&(o.status==='done'||(['running','paused'].includes(o.status)&&o.date===today&&Number(o.startAt)>0&&o.kind!=='task'))).map(o=>o.status==='done'?o:{...o,status:'done',endAt:Math.max(Number(o.startAt),evaluationNow),stdMin:(Number(o.kosu)||0)*((Number(o.doneBoxes)||0)+(Number(o.fraction)||0)/(Number(o.capacity)||1)),evaluationProvisional:true}),[rows,all,proc.id,today,evaluationNow]);
+  const orders=React.useMemo(()=>(rows||[]).filter(o=>!o.excludeFromEvaluation&&(all||o.procId===proc.id)&&(o.status==='done'||(['running','paused'].includes(o.status)&&o.date===today&&Number(o.startAt)>0&&o.kind!=='task'))).map(o=>o.status==='done'?o:{...o,status:'done',endAt:Math.max(Number(o.startAt),evaluationNow),stdMin:(Number(o.kosu)||0)*((Number(o.doneBoxes)||0)+(Number(o.fraction)||0)/(Number(o.capacity)||1)),evaluationProvisional:true,evaluationWorkingStatus:o.status}),[rows,all,proc.id,today,evaluationNow]);
   const changeoverRows=React.useMemo(()=>adminChangeoverRows((rows||[]).filter(o=>all||o.procId===proc.id),settingsByProc),[rows,all,proc.id,settingsByProc]);
   const prepared=React.useMemo(()=>evaluationPrepare(orders.map(o=>{
     if(o.lossAccountingVersion!==2)return o;
@@ -12539,7 +12610,7 @@ function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdmin
     return totals;
   },{changeover:0,other:0});
   const overallFor=(metric,loss)=>changeoverAdjustedRate(metric,loss.changeover+loss.other);
-  const children=evaluationChildren(scope).map(child=>{const metric=evaluationMetric(prepared,child,worker);return {...child,metric,overallRate:overallFor(metric,lossFor(child))};});
+  const children=(advanced?evaluationChildren(scope):[]).map(child=>{const metric=evaluationMetric(prepared,child,worker);return {...child,metric,overallRate:overallFor(metric,lossFor(child))};});
   const visible=scope.kind==='day'?children.filter(c=>c.metric.count):children;
   const trend=evaluationTrendComment(children,scope),maxRate=Math.max(120,...visible.map(c=>c.metric.rate||0));
   const rateText=m=>m.rate===null?'—':m.rate+'%',diffText=m=>m.missing?'—':(m.diff>=0?'+':'')+evaluationNumber(m.diff);
@@ -12585,8 +12656,8 @@ function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdmin
       <label><BiText value="担当者"/><select value={worker} onChange={e=>setWorker(e.target.value)}><option value="">{t('全員')}</option>{workerOptions.map(([key,name])=><option key={key} value={key}>{name||t('担当者なし')}</option>)}</select></label>
       <button aria-pressed={all} onClick={()=>setAll(!all)}><BiText value={all?'全工程':proc.ja}/></button>
       <details className="evaluation-settings"><summary><BiText value="記録開始日（本運用開始日）"/></summary><ReportStartEditor report={report}/></details>
-    </div><p className="evaluation-note">{text('達成率＝標準時間÷実働時間×100。100％が標準です。')} {text('休憩・ライン応援を除いた時間で評価します。')} {restText(lang,'総合達成率＝標準時間÷（実働時間＋切替ロス＋切り替え後の待ちロス）×100。')}</p>
-    {error&&<p role="alert">{error}</p>}{rows===null&&!error?<p><BiText value="読込中…"/></p>:rows!==null&&<>
+    </div><button type="button" className="evaluation-view-toggle" aria-pressed={advanced} onClick={()=>{setAdvanced(!advanced);reset();}}>{evaluationText(advanced?'箱数と実働の表示に戻る':'時間帯別の詳細',lang)}</button>{advanced&&<p className="evaluation-note">{text('達成率＝標準時間÷実働時間×100。100％が標準です。')} {text('休憩・ライン応援を除いた時間で評価します。')} {restText(lang,'総合達成率＝標準時間÷（実働時間＋切替ロス＋切り替え後の待ちロス）×100。')}</p>}
+    {error&&<p role="alert">{error}</p>}{rows===null&&!error?<p><BiText value="読込中…"/></p>:rows!==null&&(advanced?<>
       <div className="evaluation-breadcrumb"><button onClick={reset}>{range.label} {text('集計全体に戻る')}</button>{path.map((part,i)=><button key={i} onClick={()=>setPath(path.slice(0,i+1))}>{part.label}</button>)}</div>
       {path.length>0&&<button onClick={reset}>{text('合計の評価に戻る')}</button>}
       {orders.some(o=>o.evaluationProvisional)&&<p role="status">{restText(lang,"作業中の評価を含みます（暫定値・15秒ごとに更新）。時間指定作業の評価は終了後に確定します。")}</p>}{summary(metric,path.length?'この範囲の評価':'期間合計',!path.length)}<PeriodEvaluationCharts prepared={prepared} rows={rows||[]} planRates={chartRates} settingsByProc={settingsByProc} scope={scope} worker={worker} procId={proc.id} all={all} changeoverRows={changeoverRows} now={evaluationNow}/><section className="evaluation-summary"><h3>{restText(lang,"休憩確認記録")}</h3>{confirmedRestRows.filter(r=>(!worker||r.workerId===worker)&&r.from<scope.to&&r.to>scope.from).map(r=><div key={r.key}>{evaluationDay(r.from)} {workers?.[r.workerId]?.name||r.workerId} {fmtHM(r.from)} ～ {fmtHM(r.to)}：{restText(lang,r.answer===null?'判断材料不足':r.answer?'はい':'いいえ')}　<strong>{r.source==='inferred'?(r.correctedAt?restText(lang,"管理者修正"):restText(lang,"自動推定")):restText(lang,"本人回答")}</strong>{r.source==='inferred'&&<><span>（{r.confidence==='low'?restText(lang,"判断材料不足"):restText(lang,"推定")}）</span><button disabled={restEditBusy} onClick={()=>onAdminAction(()=>{setRestEdit({...r,reason:''});setRestEditError('');})}>{restText(lang,"修正")}</button>{r.correctionHistory?.length>0&&<details><summary>{restText(lang,"修正履歴")}</summary>{r.correctionHistory.map((h,i)=><div key={i}>{fmtHM(h.at)} {restText(lang,h.previousAnswer===null?"判断材料不足":h.previousAnswer?"休憩あり":"休憩なし")} → {h.answer?restText(lang,"休憩あり"):restText(lang,"休憩なし")}：{h.reason}</div>)}</details>}</>}</div>)}{restEdit&&adminUnlocked&&<div style={{padding:12,border:'1px solid #94a3b8',borderRadius:8}}><h4>{restText(lang,"休憩記録の修正")}</h4><select value={String(restEdit.answer)} onChange={e=>setRestEdit({...restEdit,answer:e.target.value==='true'})}><option value="null" disabled>{restText(lang,"判断材料不足")}</option><option value="true">{restText(lang,"休憩あり")}</option><option value="false">{restText(lang,"休憩なし")}</option></select><textarea placeholder={restText(lang,"修正理由（必須）")} value={restEdit.reason} onChange={e=>setRestEdit({...restEdit,reason:e.target.value})}/><button disabled={restEditBusy||!restEdit.reason.trim()} onClick={saveRestEdit}>{restText(lang,"保存")}</button><button disabled={restEditBusy} onClick={()=>setRestEdit(null)}>{restText(lang,"取消")}</button>{restEditError&&<p role="alert">{restText(lang,REST_CONFIRMATION_I18N[restEditError]?restEditError:'修正の保存に失敗しました。')}</p>}</div>}<p>{restText(lang,"確認済み休憩は内訳表示です。休憩合計に重複加算しません。")}</p></section><section className="evaluation-summary"><h3>品番切替の計算上の超過（次品番開始済み）</h3><div style={{background:'#fee2e2',padding:12,borderRadius:8,color:'#b91c1c'}}><strong style={{fontSize:25}}>{Math.floor(changeoverTotal/60)} 分 {pad2(changeoverTotal%60)} 秒</strong><p>予定箱数到達から次品番開始までの計算上の超過時間です。除外した時間と根拠は詳細に表示します。実際の休憩・応援が未記録の場合は、確認と訂正が必要です。</p></div><details><summary>切替ロス詳細（{scopedChangeovers.length}件）</summary><div style={{overflowX:'auto'}}><table className="evaluation-table"><thead><tr>{['日付','担当者','工程','前品番','次品番','箱数到達','次開始','対象間隔（分）','除外した休憩・応援（分）','標準切替（分）','計算上の超過（分）','除外の根拠'].map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>{scopedChangeovers.map((g,i)=><tr key={i}><td>{g.date}</td><td>{workers?.[g.key]?.name||g.key}</td><td>{g.prev.procName||g.procId}</td><td>{g.previous}</td><td>{g.next}</td><td>{evaluationClock(g.from,true)}</td><td>{evaluationClock(g.to,true)}</td><td>{evaluationNumber(g.intervalSeconds/60)}</td><td>{evaluationNumber(g.excludedSeconds/60)}</td><td>{evaluationNumber(g.standardSeconds/60)}</td><td>{evaluationNumber(g.scopeSeconds/60)}</td><td>{g.prev.lossAccountingVersion===2?'保存された休憩・応援記録':'登録済みの休憩・応援予定'}</td></tr>)}</tbody></table></div></details></section><section className="evaluation-summary"><h3>製品間の空白時間・切り替え確認</h3><div style={{background:'#fff1e2',padding:12,borderRadius:8}}><strong>基準5分を超えた未確認時間：{evaluationNumber(gapExcess)} 分</strong><p>製品間の休憩・応援・材料待ちが未記録の場合も含まれます。確認前は確定ロスや個人評価に加算しません。</p></div><details><summary>製品間の詳細（{visibleGaps.length}件）</summary><div style={{overflowX:'auto'}}><table className="evaluation-table"><thead><tr>{['日付','担当者','前製品','次製品','終了','開始','空白（分）','基準超過（分）'].map(v=><th key={v}>{v}</th>)}</tr></thead><tbody>{visibleGaps.slice().sort((a,b)=>a.from-b.from).map((g,i)=><tr key={i}><td>{evaluationDay(g.from)}</td><td>{g.name}</td><td>{g.previous}</td><td>{g.next}</td><td>{evaluationClock(g.from,true)}</td><td>{evaluationClock(g.to,true)}</td><td>{evaluationNumber((g.to-g.from)/60000)}</td><td style={{color:g.excess>0?'#b91c1c':'#166534'}}>{evaluationNumber(g.excess)}</td></tr>)}</tbody></table></div></details></section>
@@ -12622,7 +12693,7 @@ function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdmin
         </tbody></table></div></details>}
       {dayOrders.length>0&&<section className="evaluation-detail-section"><h3>{text('この日の作業')}</h3>{dayOrders.map(entry=><button key={entry.order.id} onClick={()=>setDetail(entry.order)}>{entry.order.hinban||entry.order.taskName}　<BiText value="詳細"/></button>)}</section>}
       {path.length>0&&<div className="evaluation-bottom-total">{summary(total,'期間合計',true)}</div>}
-    </>}
+    </>:<BasicProgressReview key={root.from+'|'+root.to} prepared={prepared} worker={worker} lang={lang} all={all} showDate={mode!=='day'}/>)}
     </main><FooterBar left={<FBtn onClick={onBack}>‹ <BiText value="計画表"/></FBtn>}/>
     {detail&&<WorkHistoryDetail order={detail} onClose={()=>setDetail(null)}/>}
   </div>;
