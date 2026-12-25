@@ -579,7 +579,10 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .shortage-options button{min-height:54px;font-weight:800}.shortage-options button[aria-pressed=true]{background:#12306b;color:#fff;border-color:#12306b}
 .shortage-input{display:grid;gap:5px;margin:10px 0;font-weight:700}.shortage-input input{min-width:0;font-size:18px}
 .shortage-review-box{padding:10px 12px;border:1px solid #c0cee6;border-radius:9px;margin:10px 0;color:#12306b;background:#f0f5ff;overflow-wrap:anywhere}
-.shortage-trigger{min-height:52px;border-radius:10px;background:#fff1db;color:#703c06;border:1px solid #d8a453;font-weight:800}.shortage-trigger:disabled{opacity:.58}
+.shortage-trigger,.shortage-return{min-height:60px;padding:8px 14px;border-radius:10px;color:#fff;font-size:17px;font-weight:850;border:1px solid transparent;white-space:normal}
+.shortage-trigger{background:#a2440b;border-color:#803604}.shortage-return{background:#136344;border-color:#0d5135}
+.shortage-trigger:disabled,.shortage-return:disabled{opacity:.58}.shortage-state{color:#743500;font-weight:800}
+.shortage-result-actions{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin:10px 0}.shortage-result-actions .shortage-return{flex:1}
 @media(max-width:440px){.shortage-options{grid-template-columns:1fr}.shortage-options button{min-height:42px}}
 .hourly-review{display:grid;gap:9px;margin-top:12px}
 .hourly-card{border:1px solid #cbd7e7;border-inline-start:4px solid #64748b;background:#fff;border-radius:12px;padding:10px 12px;min-width:0}
@@ -7677,13 +7680,14 @@ function resumeWorkOrder(order,review={}) {
   return continueWorkOrder(order,order.workerId,review.user,review);
 }
 /* 完了を取り消して同じ指示を継続する。完了中の経過時間は実働から除外する。 */
-async function reopenCompletedWorkOrder(order,user) {
+async function reopenCompletedWorkOrder(order,user,{shortageOnly=false}={}) {
   const ref=db.collection('workOrders').doc(order.id);
   return db.runTransaction(async tx=>{
     const snapshot=await tx.get(ref),current=snapshot.exists&&snapshot.data();
     if(!current||current.status!=='done'||current.endAt!==order.endAt||
        (current.workerChanges?.length||0)!==(order.workerChanges?.length||0))
       throw new Error('作業状態または担当者が変わりました。画面を確認してください。');
+    if(shortageOnly&&!shortageFinishesOrder(current))throw new Error('作業状態が変わりました。計画表を確認してください。');
     const localBlock=qrReadLocal(order.id);
     if(current.qrBlocked||(localBlock&&current.qrUnlockOf!==localBlock.lockId))throw new Error('管理者の解除が必要です。');
     const worker=await requireRegisteredWorker(tx,current.workerId);
@@ -9000,7 +9004,9 @@ function WorkPlanScreen({
     omPrepareWorkAudio(reopenOrder);
     reopening.current=true;setReopenBusy(true);setReopenError('');
     try{
-      const resumed=await reopenCompletedWorkOrder(reopenOrder,user);
+      const shortageOnly=shortageFinishesOrder(reopenOrder);
+      if(shortageOnly&&anotherWorkInProgress(reopenOrder,orders)){setReopenError(evaluationText('先に、現在進行中の作業を終了してください。',lang));return;}
+      const resumed=await reopenCompletedWorkOrder(reopenOrder,user,{shortageOnly});
       setReopenOrder(null);onResume(resumed);
     }catch(e){
       if(e.message==='管理者の解除が必要です。'){
@@ -9171,6 +9177,10 @@ function WorkPlanScreen({
           }}><BiText value={v} /></div>
             </div>)} />
         </div>
+        {rows.filter(shortageFinishesOrder).sort((a,b)=>Number(b.endAt)-Number(a.endAt)).filter((o,i,items)=>items.findIndex(x=>x.workerId===o.workerId)===i).map(o=><div className="shortage-review-box" key={o.id} style={{display:'flex',gap:12,flexWrap:'wrap',justifyContent:'space-between',alignItems:'center'}}>
+          <div><span className="shortage-state">{evaluationText('製品待ち',lang)}</span>　<strong>{o.hinban}</strong>　{o.workerName}</div>
+          <button type="button" className="shortage-return" onClick={()=>openReopen(o)}>{evaluationText('通常作業に戻る',lang)}</button>
+        </div>)}
         {/* 次の作業（大きく強調） */}
         <BiText value={nextRow && <div className="next-work plan-next-card" style={{
         background: '#F2F6FD',
@@ -9424,9 +9434,9 @@ function WorkPlanScreen({
                       <BiText value={o.status === 'done' ? <div style={{display:'grid',gap:6}}><span style={{
                     fontSize: 13,
                     color: '#9AA3AF'
-                  }}>✓ <BiText value={t('完了')} /></span><button type="button" onClick={()=>openReopen(o)}
+                  }}>{shortageFinishesOrder(o)?<span className="shortage-state">{evaluationText('製品待ち',lang)}</span>:<>✓ <BiText value={t('完了')} /></>}</span>{shortageFinishesOrder(o)?<button type="button" className="shortage-return" onClick={()=>openReopen(o)}>{evaluationText('通常作業に戻る',lang)}</button>:<button type="button" onClick={()=>openReopen(o)}
                     style={{minHeight:44,padding:'6px 12px',borderRadius:8,background:'#C2410C',color:'#fff',fontSize:15,fontWeight:800}}>
-                    ▶ <BiText value={t('再開')}/></button></div> : <button onClick={() => openWorkerSelection(o)} style={{
+                    ▶ <BiText value={t('再開')}/></button>}</div> : <button onClick={() => openWorkerSelection(o)} style={{
                     minHeight: 38,
                     padding: '0 10px',
                     borderRadius: 8,
@@ -9485,16 +9495,17 @@ function WorkPlanScreen({
         whiteSpace: 'normal'
       }}><BiText value={lb} /></button>)} />
         </div>} />
-      {reopenOrder&&<QrDialog title="完了した作業を再開" busy={reopenBusy} onClose={()=>setReopenOrder(null)}>
+      {reopenOrder&&<QrDialog title={shortageFinishesOrder(reopenOrder)?evaluationText('通常作業に戻る',lang):'完了した作業を再開'} busy={reopenBusy} onClose={()=>setReopenOrder(null)}>
         <p style={{fontWeight:700,marginBottom:10}}>{reopenOrder.hinban||reopenOrder.taskName}</p>
         <p><BiText value="現在の担当者"/>　{reopenOrder.workerName}</p>
         <p><BiText value="完了箱数"/>　{reopenOrder.doneBoxes||0}</p>
         <p style={{marginTop:12}}><BiText value="箱数・実績を引き継いで再開します。終了から再開までの時間は実働に含めません。"/></p>
         {reopenError&&<p role="alert" style={{color:'#B71C1C'}}><BiText value={reopenError}/></p>}
+        {shortageFinishesOrder(reopenOrder)?<button type="button" className="shortage-return" disabled={reopenBusy} onClick={confirmReopen}>{evaluationText('通常作業に戻る',lang)}</button>:
         <button type="button" disabled={reopenBusy} onClick={confirmReopen}
           style={{minHeight:48,marginTop:16,padding:'8px 24px',borderRadius:8,background:'#C2410C',color:'#fff',fontWeight:800}}>
           <BiText value="再開する"/>
-        </button>
+        </button>}
       </QrDialog>}
       {startOrder&&!scanW&&<QrDialog title="担当者を選択" busy={workerBusy} onClose={()=>setStartOrder(null)}>
         <p style={{fontWeight:700,marginBottom:10}}>{startOrder.hinban||startOrder.taskName}</p>
@@ -10990,7 +11001,7 @@ function confirmedChangeoverBlocks(rows,worker,from,to){
   const intervals=[];
   for(const o of rows){
     for(const r of o.restConfirmations||[])if(r.workerId===worker&&r.answer===true)intervals.push([Number(r.from),Number(r.to)]);
-    for(const i of restWorkerIntervals(o,worker,to))for(const p of o.pauses||[])if(['break','support'].includes(p.type))intervals.push([Math.max(i.from,Number(p.from)),Math.min(i.to,Number(p.to||to))]);
+    for(const i of restWorkerIntervals(o,worker,to))for(const p of o.pauses||[])if(['break','support'].includes(p.type)||p.type==='completion'&&shortageFollowUpAt(o,p.from))intervals.push([Math.max(i.from,Number(p.from)),Math.min(i.to,Number(p.to||to))]);
   }
   const merged=[];
   for(const [a,b] of intervals.map(([a,b])=>[Math.max(from,a),Math.min(to,b)]).filter(([a,b])=>b>a).sort((a,b)=>a[0]-b[0])){
@@ -11114,10 +11125,17 @@ function shortageChoice(kind,product,description){
   if(kind==='product'&&(!part||/[\x00-\x1f\x7f]/.test(part)))return null;
   return {kind,...(kind==='product'?{product:part}:kind==='other'&&memo?{description:memo}:{})};
 }
+function shortageFollowUpAt(order,time){
+  const at=qrStamp(time);
+  return at>0&&(order.operationEvents||[]).some(e=>e.type==='notes_saved'&&qrStamp(e.at)===at&&
+    e.noProductFollowUp&&Object.hasOwn(NO_PRODUCT_CHOICES,e.noProductFollowUp.kind));
+}
 function shortageFinishesOrder(order){
-  const end=qrStamp(order.endAt);
-  return order.status==='done'&&end>0&&(order.operationEvents||[]).some(e=>e.type==='notes_saved'&&
-    qrStamp(e.at)===end&&e.noProductFollowUp&&Object.hasOwn(NO_PRODUCT_CHOICES,e.noProductFollowUp.kind));
+  return order.status==='done'&&shortageFollowUpAt(order,order.endAt);
+}
+function anotherWorkInProgress(order,orders){
+  return !!order.workerId&&Object.values(orders||{}).some(o=>o.id!==order.id&&o.date===order.date&&
+    ['running','paused'].includes(o.status)&&o.workerId===order.workerId);
 }
 function ShortageSummary({followUp,lang}){
   if(!followUp||!Object.hasOwn(NO_PRODUCT_CHOICES,followUp.kind))return null;
@@ -11186,6 +11204,16 @@ function WorkRunScreen({
   const [out, setOut] = useState(false);
   const [shortage,setShortage]=useState(false);
   const [result, setResult] = useState(null);
+  const [returnBusy,setReturnBusy]=useState(false),[returnError,setReturnError]=useState('');
+  const returnLock=useRef(false);
+  async function returnToNormal(){
+    if(returnLock.current||!result?.followUp)return;
+    if(anotherWorkInProgress(log,orders)){setReturnError(evaluationText('先に、現在進行中の作業を終了してください。',lang));return;}
+    omPrepareWorkAudio(log);returnLock.current=true;setReturnBusy(true);setReturnError('');
+    try{await reopenCompletedWorkOrder({...log,endAt:result.endAt},user,{shortageOnly:true});setResult(null);}
+    catch(e){setReturnError(e?.message||String(e));}
+    finally{returnLock.current=false;setReturnBusy(false);}
+  }
   const [busy, setBusy] = useState(false);
   const [defectDraft,setDefectDraft]=useState(String(log.defectCount??0));
   const [workerCommentDraft,setWorkerCommentDraft]=useState(log.workerComment||'');
@@ -11326,7 +11354,7 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
       res=pendingResult;
     },{throwError:!!followUp});
     setOut(false);
-    if(res){setShortage(false);setResult(res);}
+    if(res){setShortage(false);setReturnError('');setResult(res);}
     return !!res;
   }
   const done = log.doneBoxes || 0,
@@ -11678,7 +11706,7 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
     }} />} />
       {shortage&&<NoProductDialog log={log} onClose={()=>setShortage(false)} onFinish={finish}/>}
       <BiText value={out && <OutModal log={log} calc={c} onClose={() => setOut(false)} onFinish={finish} />} />
-      <BiText value={result && <ResultModal result={result} todaySum={todaySum} changeoverNotice={result.followUp?null:changeoverNotice} dailyLoss={dailyChangeoverLoss(orders,proc.id,log.date,log.workerId,settings,now)} onClose={() => {
+      <BiText value={result && <ResultModal result={result} onReturn={returnToNormal} returnBusy={returnBusy} returnError={returnError} todaySum={todaySum} changeoverNotice={result.followUp?null:changeoverNotice} dailyLoss={dailyChangeoverLoss(orders,proc.id,log.date,log.workerId,settings,now)} onClose={() => {
       setResult(null);
       onDone();
     }} />} />
@@ -11916,6 +11944,10 @@ function ReportStartEditor({report}){
 
 /* 評価は標準時間÷実働時間。箱の完了時刻を基準に時間帯へ配賦する。 */
 const EVALUATION_TEXTS={
+ "通常作業に戻る":["Kembali ke pekerjaan biasa", "Voltar ao trabalho normal", "Trở lại công việc bình thường"],
+ "製品待ち":["Menunggu produk", "Aguardando produto", "Đang chờ sản phẩm"],
+ "同じ品番の作業を続けます。製品が無かった時間は実働に含めません。":["Lanjutkan produk yang sama. Waktu saat produk habis tidak dihitung sebagai waktu kerja.", "Retome o mesmo produto. O intervalo sem produto não entra no tempo de trabalho.", "Tiếp tục cùng sản phẩm. Thời gian hết sản phẩm không tính vào thời gian làm việc."],
+ "先に、現在進行中の作業を終了してください。":["Selesaikan dulu pekerjaan lain yang masih berlangsung.", "Encerre primeiro o outro trabalho em andamento.", "Hãy kết thúc công việc khác đang làm trước."],
  "製品が無い":["Produk habis", "Produto acabou", "Hết sản phẩm"],
  "掃除•片付け":["Bersih-bersih / merapikan", "Limpeza e organização", "Dọn dẹp, sắp xếp"],
  "他の製品":["Produk lain", "Outro produto", "Sản phẩm khác"],
@@ -12966,7 +12998,7 @@ function ResultModal({
   todaySum,
   changeoverNotice,
   dailyLoss,
-  onClose
+  onClose,onReturn,returnBusy,returnError
 }) {
   const {
     lang,
@@ -13038,11 +13070,15 @@ function ResultModal({
           }}><BiText value={r.title} /></div>
           </div>
           <ReturnJapaneseButton/>
-          <button type="button" className="work-dialog-close" onClick={onClose}><BiText value="閉じる"/></button>
+          <button type="button" className="work-dialog-close" onClick={onClose} disabled={returnBusy}><BiText value="閉じる"/></button>
         </div>
         <div className="work-dialog-body">
         <ChangeoverNotice notice={changeoverNotice}/>
-        {r.followUp&&<ShortageSummary followUp={r.followUp} lang={lang}/>}
+        {r.followUp&&<><ShortageSummary followUp={r.followUp} lang={lang}/>
+          <div className="shortage-result-actions"><button type="button" className="shortage-return" onClick={onReturn} disabled={returnBusy}>{evaluationText('通常作業に戻る',lang)}</button></div>
+          <p>{evaluationText('同じ品番の作業を続けます。製品が無かった時間は実働に含めません。',lang)}</p>
+          {returnError&&<p role="alert" style={{color:'#b3261e'}}><BiText value={returnError}/></p>}
+        </>}
         <DailyChangeoverLoss seconds={dailyLoss}/>
         {/* 主役：予定差 */}
         <div className="work-result-summary" style={{
@@ -13160,6 +13196,9 @@ function workHistoryTimeline(order) {
       previousType:review.previousType,reviewedType:review.type,actor:review.actor,
       pauseFrom:pause.from
     });
+    if(pause.type==='completion'&&pause.to&&shortageFollowUpAt(order,pause.from)){
+      add('normal_work_resumed',pause.to,{shortageFrom:qrStamp(pause.from)});continue;
+    }
     const type=pause.type==='break'?'break':pause.type==='support'?'support':pause.type==='completion'?'completion_pause':'pause';
     add(type,pause.from,{until:qrStamp(pause.to)});
     if(pause.to)add(qrStamp(pause.to)===qrStamp(order.endAt)?'pause_end':'resume',pause.to,{pauseType:type});
@@ -13191,7 +13230,7 @@ function historyNoteSnapshots(order) {
 }
 const HISTORY_EVENT_LABELS={pause_review:'停止区分の確認・訂正',start:'作業開始',box_done:'1箱完了',box_undo:'1つ戻す',break:'休憩',support:'ライン応援',pause:'中断',
   resume:'再開',completion_pause:'完了後の停止',pause_end:'停止終了（作業終了）',anomaly:'異常',worker_change:'担当者変更',notes_saved:'不良数・コメント保存',
-  qr_blocked:'QR不一致・管理者解除待ち',qr_unlocked:'管理者解除',finish:'作業終了',no_product_follow_up:'製品が無い',adjust:'評価を調整',history_finish:'管理者が終了扱いに変更（評価対象外）',history_archive:'管理者が非表示に変更',history_restore:'管理者が非表示を解除'};
+  qr_blocked:'QR不一致・管理者解除待ち',qr_unlocked:'管理者解除',finish:'作業終了',no_product_follow_up:'製品が無い',normal_work_resumed:'通常作業に戻る',adjust:'評価を調整',history_finish:'管理者が終了扱いに変更（評価対象外）',history_archive:'管理者が非表示に変更',history_restore:'管理者が非表示を解除'};
 function WorkHistoryDetail({order,onClose}) {
   const {lang}=useLang();
   const [filter,setFilter]=useState('all');
@@ -13199,7 +13238,7 @@ function WorkHistoryDetail({order,onClose}) {
   useEffect(()=>{if(['done','archived'].includes(order.status))return;const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[order.status]);
   const timeline=React.useMemo(()=>workHistoryTimeline(order),[order]);
   const groups={boxes:['box_done','box_undo'],pauses:['break','support','pause','resume','pause_end','pause_review'],
-    reports:['anomaly','qr_blocked','qr_unlocked'],notes:['notes_saved'],shortage:['no_product_follow_up'],workers:['worker_change']};
+    reports:['anomaly','qr_blocked','qr_unlocked'],notes:['notes_saved'],shortage:['no_product_follow_up','normal_work_resumed'],workers:['worker_change']};
   const rows=filter==='all'?timeline:timeline.filter(event=>groups[filter]?.includes(event.type));
   const snapshots=historyNoteSnapshots(order);
   const metrics=calcLog(order,order.endAt||order.historyArchive?.at||now);
@@ -13225,6 +13264,7 @@ function WorkHistoryDetail({order,onClose}) {
       <span>{number((event.until-event.at)/60000)} <BiText value="分"/></span>
     </>:<BiText value="停止中"/>;
     if(event.type==='pause_review')return <span>{restText(lang,event.previousType==='support'?'ライン応援':'休憩')} → {restText(lang,event.reviewedType==='support'?'ライン応援':'休憩')}（{restText(lang,'再開時に本人が選択')}）</span>;
+    if(event.type==='normal_work_resumed')return <span>{stamp(event.shortageFrom)} → {stamp(event.at)}　<BiText value="評価対象外"/></span>;
     if(event.type==='no_product_follow_up')return <ShortageSummary followUp={event.followUp} lang={lang}/>;
     if(event.type==='notes_saved')return <>
       <span><BiText value="不良数"/>：{event.defectCount} <BiText value="個"/></span>
