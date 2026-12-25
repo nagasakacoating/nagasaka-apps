@@ -9187,7 +9187,7 @@ function WorkPlanScreen({
         </div>
         {rows.filter(shortageFinishesOrder).sort((a,b)=>Number(b.endAt)-Number(a.endAt)).filter((o,i,items)=>items.findIndex(x=>x.workerId===o.workerId)===i).map(o=><div className="shortage-review-box" key={o.id} style={{display:'flex',gap:12,flexWrap:'wrap',justifyContent:'space-between',alignItems:'center'}}>
           <div><span className="shortage-state">{evaluationText('製品待ち',lang)}</span>　<strong>{o.hinban}</strong>　{o.workerName}</div>
-          <button type="button" className="shortage-return" onClick={()=>openReopen(o)}>{evaluationText('通常作業に戻る',lang)}</button>
+          <button type="button" className="shortage-return" onClick={()=>openReopen(o)}><BiText value={t('再開')} /></button>
         </div>)}
         {/* 次の作業（大きく強調） */}
         <BiText value={nextRow && <div className="next-work plan-next-card" style={{
@@ -9442,7 +9442,7 @@ function WorkPlanScreen({
                       <BiText value={o.status === 'done' ? <div style={{display:'grid',gap:6}}><span style={{
                     fontSize: 13,
                     color: '#9AA3AF'
-                  }}>{shortageFinishesOrder(o)?<span className="shortage-state">{evaluationText('製品待ち',lang)}</span>:<>✓ <BiText value={t('完了')} /></>}</span>{shortageFinishesOrder(o)?<button type="button" className="shortage-return" onClick={()=>openReopen(o)}>{evaluationText('通常作業に戻る',lang)}</button>:<button type="button" onClick={()=>openReopen(o)}
+                  }}>{shortageFinishesOrder(o)?<span className="shortage-state">{evaluationText('製品待ち',lang)}</span>:<>✓ <BiText value={t('完了')} /></>}</span>{shortageFinishesOrder(o)?<button type="button" className="shortage-return" onClick={()=>openReopen(o)}><BiText value={t('再開')} /></button>:<button type="button" onClick={()=>openReopen(o)}
                     style={{minHeight:44,padding:'6px 12px',borderRadius:8,background:'#C2410C',color:'#fff',fontSize:15,fontWeight:800}}>
                     ▶ <BiText value={t('再開')}/></button>}</div> : <button onClick={() => openWorkerSelection(o)} style={{
                     minHeight: 38,
