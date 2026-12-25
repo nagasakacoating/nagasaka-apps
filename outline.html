@@ -11353,6 +11353,7 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
           actMin: payload.actMin,
           diffMin: payload.diffMin,
           pausedMin: payload.pausedMin,
+          performancePct: !isTask && snap.hasKosu && snap.actMin > 0 ? Math.round(1000 * snap.stdMin / snap.actMin) / 10 : null,
           startAt: log.startAt || end,
           endAt: end,
           anomCount: (current.anomalies || []).length,followUp
@@ -11816,9 +11817,11 @@ function OutModal({
     t,
     b
   } = useLang();
+  const {lang}=useLang();
   const [frac, setFrac] = useState('');
   const [busy, setBusy] = useState(false);
   const cap = Number(log.capacity) || 0;
+  const earlyFinish = (!log.individualPlan || log.individualPlan.hasQuantity) && Number(log.targetBoxes) > 0 && (Number(log.doneBoxes) || 0) < Number(log.targetBoxes);
   const f = parseInt(frac, 10) || 0;
   const preview = calcLog({
     ...log,
@@ -11871,6 +11874,7 @@ function OutModal({
               color: NAVY
             }}><BiText value={v} /></div></div>)} />
           </div>
+          {earlyFinish&&<p style={{margin:'0 0 12px',padding:'8px 10px',borderRadius:8,background:'#F2F6FD',color:NAVY}}>{evaluationText("予定箱数に達していなくても終了できます。登録した箱数と終了までの実働時間で評価します。",lang)}</p>}
           <div style={{
           fontSize: 13,
           fontWeight: 700,
@@ -11952,6 +11956,8 @@ function ReportStartEditor({report}){
 
 /* 評価は標準時間÷実働時間。箱の完了時刻を基準に時間帯へ配賦する。 */
 const EVALUATION_TEXTS={
+ "予定箱数に達していなくても終了できます。登録した箱数と終了までの実働時間で評価します。":["Pekerjaan dapat diakhiri sebelum target jumlah kotak tercapai. Evaluasi memakai jumlah kotak tercatat dan waktu kerja aktif hingga selesai.", "Você pode encerrar antes de atingir a meta de caixas. A avaliação usa as caixas registradas e o tempo efetivo de trabalho até o encerramento.", "Có thể kết thúc trước khi đạt số thùng dự kiến. Đánh giá dựa trên số thùng đã ghi nhận và thời gian làm việc thực tế đến lúc kết thúc."],
+ "実働に対する達成率":["Tingkat pencapaian berdasarkan waktu kerja aktif", "Desempenho com base no tempo efetivo de trabalho", "Tỷ lệ hoàn thành theo thời gian làm việc thực tế"],
  "通常作業に戻る":["Kembali ke pekerjaan biasa", "Voltar ao trabalho normal", "Trở lại công việc bình thường"],
  "製品待ち":["Menunggu produk", "Aguardando produto", "Đang chờ sản phẩm"],
  "同じ品番の作業を続けます。製品が無かった時間は実働に含めません。":["Lanjutkan produk yang sama. Waktu saat produk habis tidak dihitung sebagai waktu kerja.", "Retome o mesmo produto. O intervalo sem produto não entra no tempo de trabalho.", "Tiếp tục cùng sản phẩm. Thời gian hết sản phẩm không tính vào thời gian làm việc."],
@@ -13088,6 +13094,7 @@ function ResultModal({
           {returnError&&<p role="alert" style={{color:'#b3261e'}}><BiText value={returnError}/></p>}
         </>}
         <DailyChangeoverLoss seconds={dailyLoss}/>
+        {r.performancePct!=null&&<div style={{padding:'0 22px'}}>{row(evaluationText('実働に対する達成率',lang),r.performancePct.toFixed(1)+'%',true)}</div>}
         {/* 主役：予定差 */}
         <div className="work-result-summary" style={{
         margin: '18px 22px 0',
