@@ -574,6 +574,13 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .simple-progress .hourly-stats>span{white-space:normal}.simple-progress .hourly-sub{margin-top:2px}
 .simple-progress-more{margin:12px 0;min-height:38px}.evaluation-view-toggle{margin:0 0 8px;min-height:40px;font-weight:700}
 @media(max-width:600px){.simple-progress .hourly-head{grid-template-columns:minmax(0,1fr)}}
+
+.shortage-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:8px;margin:12px 0}
+.shortage-options button{min-height:54px;font-weight:800}.shortage-options button[aria-pressed=true]{background:#12306b;color:#fff;border-color:#12306b}
+.shortage-input{display:grid;gap:5px;margin:10px 0;font-weight:700}.shortage-input input{min-width:0;font-size:18px}
+.shortage-review-box{padding:10px 12px;border:1px solid #c0cee6;border-radius:9px;margin:10px 0;color:#12306b;background:#f0f5ff;overflow-wrap:anywhere}
+.shortage-trigger{min-height:52px;border-radius:10px;background:#fff1db;color:#703c06;border:1px solid #d8a453;font-weight:800}.shortage-trigger:disabled{opacity:.58}
+@media(max-width:440px){.shortage-options{grid-template-columns:1fr}.shortage-options button{min-height:42px}}
 .hourly-review{display:grid;gap:9px;margin-top:12px}
 .hourly-card{border:1px solid #cbd7e7;border-inline-start:4px solid #64748b;background:#fff;border-radius:12px;padding:10px 12px;min-width:0}
 .hourly-card[data-state="ahead"]{border-inline-start-color:#197244}.hourly-card[data-state="behind"]{border-inline-start-color:#b3261e}.hourly-card[data-state="missing"]{border-inline-start-color:#a15c06}
@@ -7543,7 +7550,7 @@ function withWorkOperations(order,patch,events) {
   return {...patch,operationHistorySince:order.operationHistorySince||events[0].at,
     operationEvents:[...(order.operationEvents||[]),...events]};
 }
-function recordWorkPatch(order,patch,at=Date.now()) {
+function recordWorkPatch(order,patch,at=Date.now(),followUp=null) {
   if(!patch)return patch;
   const events=[];
   if(Object.hasOwn(patch,'doneBoxes')&&patch.doneBoxes!==order.doneBoxes){
@@ -7556,7 +7563,8 @@ function recordWorkPatch(order,patch,at=Date.now()) {
     const notes=(patch.workerChanges?.length||0)>(order.workerChanges?.length||0)?patch.workerChanges.at(-1).segment:patch;
     events.push(workOperationEvent(order,'notes_saved',patch.endAt||patch.workerChanges?.at(-1)?.at||at,{
       defectCount:notes.defectCount??order.defectCount??0,
-      workerComment:notes.workerComment??order.workerComment??''
+      workerComment:notes.workerComment??order.workerComment??'',
+      ...(followUp&&patch.status==='done'?{noProductFollowUp:followUp}:{})
     }));
   }
   return withWorkOperations(order,patch,events);
@@ -7569,7 +7577,7 @@ function manualBoxPatch(order, delta, at=Date.now()) {
   if (delta>0) events.push({at,doneAfter:doneBoxes});
   return {doneBoxes,manualBoxEvents:events};
 }
-async function updateWorkRun(order, buildPatch, {allowMissingWorker=false}={}) {
+async function updateWorkRun(order, buildPatch, {allowMissingWorker=false,followUp=null}={}) {
   const ref=db.collection('workOrders').doc(order.id);
   return db.runTransaction(async tx=>{
     const snapshot=await tx.get(ref);
@@ -7582,7 +7590,7 @@ async function updateWorkRun(order, buildPatch, {allowMissingWorker=false}={}) {
     if(current.qrBlocked || (localBlock&&current.qrUnlockOf!==localBlock.lockId))throw new Error('管理者の解除が必要です。');
     if(!allowMissingWorker&&!hasWorkOrderWorker(current))throw new Error(WORKER_REQUIRED);
     const patch=await buildPatch(current,tx);
-    if(patch)tx.update(ref,recordWorkPatch(current,patch));
+    if(patch)tx.update(ref,recordWorkPatch(current,patch,Date.now(),followUp));
     return patch;
   });
 }
@@ -10997,6 +11005,7 @@ function confirmedChangeoverLoss(rows,worker,from,to,pending=[]){
   return Math.max(0,Math.floor((to-from-excluded-300000)/1000));
 }
 function changeoverPopupInfo(log,orders,settings,now) {
+  if(shortageFinishesOrder(log))return null;
   const target=Number(log.targetBoxes)||0;
   if(log.kind==='task'||target<=0||Number(log.doneBoxes)<target||(log.individualPlan&&!log.individualPlan.hasQuantity))return null;
   const worker=log.workerId||log.assignedWorkerId;
@@ -11098,6 +11107,57 @@ function pendingChangeoverNotices(orders,procId,date,settings,now,workerId,nextI
   }
   return out;
 }
+const NO_PRODUCT_CHOICES=Object.freeze({clean:'掃除•片付け',product:'他の製品',other:'他の作業'});
+function shortageChoice(kind,product,description){
+  if(!Object.hasOwn(NO_PRODUCT_CHOICES,kind))return null;
+  const part=String(product??'').trim().slice(0,80),memo=String(description??'').trim().slice(0,120);
+  if(kind==='product'&&(!part||/[\x00-\x1f\x7f]/.test(part)))return null;
+  return {kind,...(kind==='product'?{product:part}:kind==='other'&&memo?{description:memo}:{})};
+}
+function shortageFinishesOrder(order){
+  const end=qrStamp(order.endAt);
+  return order.status==='done'&&end>0&&(order.operationEvents||[]).some(e=>e.type==='notes_saved'&&
+    qrStamp(e.at)===end&&e.noProductFollowUp&&Object.hasOwn(NO_PRODUCT_CHOICES,e.noProductFollowUp.kind));
+}
+function ShortageSummary({followUp,lang}){
+  if(!followUp||!Object.hasOwn(NO_PRODUCT_CHOICES,followUp.kind))return null;
+  return <div className="shortage-review-box">
+    <strong>{evaluationText('指示品終了後の作業（評価対象外）',lang)}</strong>
+    <div>{evaluationText(NO_PRODUCT_CHOICES[followUp.kind],lang)}{followUp.product&&<>　{evaluationText('製品番号',lang)}：{followUp.product}</>}{followUp.description&&<>　{followUp.description}</>}</div>
+  </div>;
+}
+function NoProductDialog({log,onClose,onFinish}){
+  const {lang,t}=useLang(),tx=key=>evaluationText(key,lang);
+  const [kind,setKind]=useState(''),[product,setProduct]=useState(''),[memo,setMemo]=useState(''),[fraction,setFraction]=useState('');
+  const [busy,setBusy]=useState(false),[error,setError]=useState('');
+  const cap=Number(log.capacity)||0;
+  async function save(e){
+    e.preventDefault();
+    if(busy||!kind)return;
+    const followUp=shortageChoice(kind,product,memo);
+    if(!followUp){setError(tx('製品番号を入力してください。'));return;}
+    const n=fraction.trim()?Number(fraction):0;
+    if(!Number.isSafeInteger(n)||n<0||(n>0&&(!cap||n>=cap))){setError(tx('端数は収容数未満の整数で入力してください。'));return;}
+    setBusy(true);setError('');
+    try{
+      if(!(await onFinish(n,followUp)))setError(tx('作業状態が変わったため保存できませんでした。画面を確認してもう一度お試しください。'));
+    }catch(e){setError(e?.message||tx('作業状態が変わったため保存できませんでした。画面を確認してもう一度お試しください。'));}
+    finally{setBusy(false);}
+  }
+  return <QrDialog title={tx('製品が無い')} onClose={onClose} busy={busy}>
+    <form onSubmit={save}>
+      <p>{tx('指示した製品を終了し、その後の作業を記録します。選んだ作業は評価に含めません。')}</p>
+      <div className="shortage-options">{Object.entries(NO_PRODUCT_CHOICES).map(([key,label])=>
+        <button key={key} type="button" aria-pressed={kind===key} disabled={busy} onClick={()=>{setKind(key);setError('');}}>{tx(label)}</button>)}</div>
+      {kind==='product'&&<label className="shortage-input">{tx('製品番号')}<input type="text" maxLength={80} autoCapitalize="characters" autoComplete="off" value={product} disabled={busy} onChange={e=>setProduct(e.target.value)}/></label>}
+      {kind==='other'&&<label className="shortage-input">{tx('他の作業の内容（任意）')}<input type="text" maxLength={120} value={memo} disabled={busy} onChange={e=>setMemo(e.target.value)}/></label>}
+      {cap>0&&<label className="shortage-input"><BiText value="端数（個）"/><input type="number" inputMode="numeric" min="0" step="1" max={cap-1} disabled={busy} value={fraction} onChange={e=>setFraction(e.target.value)}/></label>}
+      {error&&<p role="alert" style={{color:'#b3261e'}}>{error}</p>}
+      <div style={{display:'flex',gap:10,justifyContent:'flex-end',marginTop:14}}><button type="button" disabled={busy} onClick={onClose}>{t('閉じる')}</button>
+        <button type="submit" className="shortage-trigger" disabled={busy||!kind||(kind==='product'&&!product.trim())}>{tx('作業を終了して登録')}</button></div>
+    </form>
+  </QrDialog>;
+}
 function WorkRunScreen({
   proc,
   workers,
@@ -11124,6 +11184,7 @@ function WorkRunScreen({
   const breakProgress=plannedBreakTarget(plannedOrder,settings,new Date(now));
   const [anom, setAnom] = useState(false);
   const [out, setOut] = useState(false);
+  const [shortage,setShortage]=useState(false);
   const [result, setResult] = useState(null);
   const [busy, setBusy] = useState(false);
   const [defectDraft,setDefectDraft]=useState(String(log.defectCount??0));
@@ -11188,12 +11249,13 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
   /* 今日・同一工程の完了分の累計（リザルトに表示） */
   const todaySum = summarize(Object.values(orders || {}).filter((o) => o.status === 'done' && o.procId === proc.id && o.date === log.date));
   const paused = log.status === 'paused';
-  async function w(fn) {
+  async function w(fn,{throwError=false}={}) {
     if (workerMissing||busy||changingWorker||qrGate.busy||qrGate.flash) return;if(qrBlocked){document.getElementById('workrun-camera')?.scrollIntoView({block:'nearest',behavior:'smooth'});return;}
     setBusy(true);
     try {
       await fn();
     } catch (e) {
+      if(throwError)throw e;
       showBiDialog("alert", '更新に失敗: ' + e.message);
     } finally {
       setBusy(false);
@@ -11213,7 +11275,7 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
   const addAnom = (comment) => w(()=>updateWorkRun(log,current=>({
     anomalies:[...(current.anomalies||[]),{at:Date.now(),comment}]
   })));
-  async function finish(fraction) {
+  async function finish(fraction,followUp=null) {
     let res = null;
     await w(async () => {
       let pendingResult;
@@ -11257,14 +11319,15 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
           pausedMin: payload.pausedMin,
           startAt: log.startAt || end,
           endAt: end,
-          anomCount: (current.anomalies || []).length
+          anomCount: (current.anomalies || []).length,followUp
         };
         return payload;
-      });
+      },{followUp});
       res=pendingResult;
-    });
+    },{throwError:!!followUp});
     setOut(false);
-    if (res) setResult(res);
+    if(res){setShortage(false);setResult(res);}
+    return !!res;
   }
   const done = log.doneBoxes || 0,
     target = log.targetBoxes || 0;
@@ -11278,9 +11341,9 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
     catch(e){setRestAnswerError(e.message);}
     finally{setRestAnswerBusy(false);}
   }
-  const showRestPreview=!!restCandidate&&!qrBlocked&&!qrGate.busy&&!qrGate.flash&&!out&&!changingWorker&&!anom&&!showSteps&&!showOperationHelp&&!result;
+  const showRestPreview=!!restCandidate&&!qrBlocked&&!qrGate.busy&&!qrGate.flash&&!out&&!shortage&&!changingWorker&&!anom&&!showSteps&&!showOperationHelp&&!result;
   const changeoverNotice=changeoverPopupInfo(log,orders,settings,now);
-  const showChangeover=!showRestPreview&&!result&&!!changeoverNotice&&!changeoverNotice.completed&&!qrBlocked&&!qrGate.busy&&!qrGate.flash&&!out&&!changingWorker&&!anom&&!showSteps&&!showOperationHelp;
+  const showChangeover=!showRestPreview&&!result&&!!changeoverNotice&&!changeoverNotice.completed&&!qrBlocked&&!qrGate.busy&&!qrGate.flash&&!out&&!shortage&&!changingWorker&&!anom&&!showSteps&&!showOperationHelp;
   const pct = target ? Math.min(100, Math.round(done / target * 100)) : 0;
   const ahead = c.diffMin >= 0;
   const diffTxt = c.hasKosu ? (ahead ? '+' : '−') + Math.abs(Math.round(c.diffMin)) + ' ' + t('分') : '—';
@@ -11364,7 +11427,7 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
             <button type="button" className="workrun-steps-toggle" aria-expanded={showSteps} onClick={()=>setShowSteps(true)}><BiText value="手順を見る"/></button>
             {!isTask&&<button type="button" className="workrun-steps-toggle" aria-haspopup="dialog" aria-expanded={showOperationHelp} onClick={()=>setShowOperationHelp(true)}><BiText value="この画面の操作"/></button>}
           </div>
-          {needsQr&&<KanbanCheckModal key={log.id+log.hinban} hinban={log.hinban} m={m} master={master} mode="count" order={log} procId={proc.id} inline suspended={showSteps||showOperationHelp||anom||out||!!result||busy||changingWorker} onStateChange={setQrGate}/>}
+          {needsQr&&<KanbanCheckModal key={log.id+log.hinban} hinban={log.hinban} m={m} master={master} mode="count" order={log} procId={proc.id} inline suspended={showSteps||showOperationHelp||anom||out||shortage||!!result||busy||changingWorker} onStateChange={setQrGate}/>}
         </div>
         {/* 右：操作パネル */}
         <div className="workrun-controls" style={{
@@ -11545,7 +11608,7 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
           </div>}
           <div className="responsive-grid" style={{
           display: 'grid',
-          gridTemplateColumns: '1fr 1fr',
+          gridTemplateColumns: isTask?'1fr 1fr':'repeat(3,minmax(0,1fr))',
           gap: 8
         }}>
             <button onClick={() => setAnom(true)} disabled={workerMissing || qrGate.busy || qrGate.flash || qrBlocked || busy} style={{
@@ -11564,6 +11627,7 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
             fontSize: 15,
             fontWeight: 800
           }}>■ OUT　<BiText value={t('作業終了')} /></button>
+            {!isTask&&<button type="button" className="shortage-trigger" onClick={()=>setShortage(true)} disabled={workerMissing||qrBlocked||qrGate.busy||qrGate.flash||busy||noteBusy||changingWorker}>{evaluationText('製品が無い',lang)}</button>}
           </div>
           <BiText value={(log.anomalies || []).length > 0 && <div style={{
           fontSize: 12,
@@ -11612,8 +11676,9 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
       await addAnom(c);
       setAnom(false);
     }} />} />
+      {shortage&&<NoProductDialog log={log} onClose={()=>setShortage(false)} onFinish={finish}/>}
       <BiText value={out && <OutModal log={log} calc={c} onClose={() => setOut(false)} onFinish={finish} />} />
-      <BiText value={result && <ResultModal result={result} todaySum={todaySum} changeoverNotice={changeoverNotice} dailyLoss={dailyChangeoverLoss(orders,proc.id,log.date,log.workerId,settings,now)} onClose={() => {
+      <BiText value={result && <ResultModal result={result} todaySum={todaySum} changeoverNotice={result.followUp?null:changeoverNotice} dailyLoss={dailyChangeoverLoss(orders,proc.id,log.date,log.workerId,settings,now)} onClose={() => {
       setResult(null);
       onDone();
     }} />} />
@@ -11851,6 +11916,18 @@ function ReportStartEditor({report}){
 
 /* 評価は標準時間÷実働時間。箱の完了時刻を基準に時間帯へ配賦する。 */
 const EVALUATION_TEXTS={
+ "製品が無い":["Produk habis", "Produto acabou", "Hết sản phẩm"],
+ "掃除•片付け":["Bersih-bersih / merapikan", "Limpeza e organização", "Dọn dẹp, sắp xếp"],
+ "他の製品":["Produk lain", "Outro produto", "Sản phẩm khác"],
+ "他の作業":["Pekerjaan lain", "Outro trabalho", "Công việc khác"],
+ "製品番号":["Nomor produk", "Código do produto", "Mã sản phẩm"],
+ "他の作業の内容（任意）":["Keterangan pekerjaan lain (opsional)", "Descrição do outro trabalho (opcional)", "Nội dung công việc khác (không bắt buộc)"],
+ "指示した製品を終了し、その後の作業を記録します。選んだ作業は評価に含めません。":["Akhiri produk yang ditugaskan dan catat pekerjaan sesudahnya. Pekerjaan yang dipilih tidak dinilai.", "Encerre o produto programado e registre o trabalho seguinte. O novo trabalho não será avaliado.", "Kết thúc sản phẩm được giao và ghi việc làm sau đó. Công việc được chọn không tính vào đánh giá."],
+ "製品番号を入力してください。":["Masukkan nomor produk.", "Informe o código do produto.", "Nhập mã sản phẩm."],
+ "端数は収容数未満の整数で入力してください。":["Masukkan jumlah sisa berupa bilangan bulat di bawah kapasitas kotak.", "Informe uma quantidade inteira de sobras abaixo da capacidade da caixa.", "Nhập số lẻ là số nguyên nhỏ hơn sức chứa của thùng."],
+ "作業を終了して登録":["Selesaikan dan simpan", "Encerrar e registrar", "Kết thúc và lưu"],
+ "指示品終了後の作業（評価対象外）":["Pekerjaan setelah produk habis (tidak dinilai)", "Trabalho após o fim do produto (não avaliado)", "Công việc sau khi hết sản phẩm (không tính đánh giá)"],
+ "作業状態が変わったため保存できませんでした。画面を確認してもう一度お試しください。":["Tidak dapat menyimpan. Periksa status pekerjaan dan coba lagi.", "Não foi possível salvar. Confira o estado do trabalho e tente de novo.", "Không thể lưu. Kiểm tra trạng thái công việc và thử lại."],
  "作業ごとの進捗":["Kemajuan tiap pekerjaan", "Progresso por trabalho", "Tiến độ từng công việc"],
  "時間帯別の詳細":["Rincian per rentang waktu", "Detalhes por horário", "Chi tiết theo khung giờ"],
  "箱数と実働の表示に戻る":["Kembali ke jumlah dan waktu kerja", "Voltar a caixas e tempo de trabalho", "Trở lại số thùng và thời gian làm việc"],
@@ -12589,7 +12666,7 @@ function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdmin
   const root={...range,from:Math.max(range.from,evaluationMidnight(start))};
   const scope=path.at(-1)||root,total=evaluationMetric(prepared,root,worker),metric=evaluationMetric(prepared,scope,worker);
   const chartRates=React.useMemo(()=>evaluationChartPlans(prepared,scope,worker,master),[prepared,scope.from,scope.to,worker,master]);
-  const gapRows=React.useMemo(()=>{const groups=new Map();for(const e of prepared)for(const seg of e.segments){if(!seg.key||!(seg.from>0&&seg.to>seg.from))continue;const k=seg.key+'|'+e.order.date;const arr=groups.get(k)||[];arr.push({...seg,procId:e.order.procId,product:e.order.hinban||e.order.taskName});groups.set(k,arr);}const out=[];for(const arr of groups.values()){arr.sort((a,b)=>a.from-b.from);let prev=null;for(const cur of arr){if(prev&&cur.from>prev.to&&prev.procId===cur.procId){const from=prev.to,to=cur.from;out.push({key:cur.key,name:cur.name,from,to,previous:prev.product,next:cur.product,base:Math.min(5,(to-from)/60000),excess:Math.max(0,(to-from)/60000-5)});}if(!prev||cur.to>prev.to)prev=cur;}}return out;},[prepared]);
+  const gapRows=React.useMemo(()=>{const groups=new Map();for(const e of prepared)for(const seg of e.segments){if(!seg.key||!(seg.from>0&&seg.to>seg.from))continue;const k=seg.key+'|'+e.order.date;const arr=groups.get(k)||[];arr.push({...seg,procId:e.order.procId,product:e.order.hinban||e.order.taskName});groups.set(k,arr);}const out=[];for(const arr of groups.values()){arr.sort((a,b)=>a.from-b.from);let prev=null;for(const cur of arr){if(prev&&cur.from>prev.to&&prev.procId===cur.procId&&!(prev.to===qrStamp(prev.order.endAt)&&shortageFinishesOrder(prev.order))){const from=prev.to,to=cur.from;out.push({key:cur.key,name:cur.name,from,to,previous:prev.product,next:cur.product,base:Math.min(5,(to-from)/60000),excess:Math.max(0,(to-from)/60000-5)});}if(!prev||cur.to>prev.to)prev=cur;}}return out;},[prepared]);
   const visibleGaps=gapRows.filter(g=>(!worker||g.key===worker)&&g.from<scope.to&&g.to>scope.from);
   const gapExcess=visibleGaps.reduce((sum,g)=>sum+Math.max(0,Math.min(g.to,scope.to)-Math.max(g.from+300000,scope.from))/60000,0);
 
@@ -12639,7 +12716,7 @@ function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdmin
     </div></section>;}
   const boxRows=(scope.kind==='ten'?prepared.flatMap(entry=>entry.segments.filter(s=>(!worker||s.key===worker)&&s.to>scope.from&&s.from<scope.to).flatMap(segment=>segment.cycles.filter(c=>c.to>scope.from&&c.to<=scope.to).map(c=>({entry,segment,...c})))):[]).sort((a,b)=>a.to-b.to);
   const events=['hour','ten'].includes(scope.kind)?prepared.filter(entry=>entry.segments.some(s=>s.to>scope.from&&s.from<scope.to)).flatMap(entry=>workHistoryTimeline(entry.order)
-    .filter(e=>e.type!=='box_done'&&e.at>=scope.from&&e.at<scope.to)
+    .filter(e=>e.type!=='box_done'&&e.type!=='no_product_follow_up'&&e.at>=scope.from&&e.at<scope.to)
     .filter(e=>!worker||entry.segments.some(s=>s.key===worker&&e.at>=s.from&&e.at<=s.to))
     .map(e=>({...e,order:entry.order}))).sort((a,b)=>a.at-b.at):[];
   const dayOrders=['day','hour','ten'].includes(scope.kind)?prepared.filter(e=>e.segments.some(s=>(!worker||s.key===worker)&&s.to>scope.from&&s.from<scope.to)):[];
@@ -12892,6 +12969,7 @@ function ResultModal({
   onClose
 }) {
   const {
+    lang,
     t,
     b
   } = useLang();
@@ -12964,6 +13042,7 @@ function ResultModal({
         </div>
         <div className="work-dialog-body">
         <ChangeoverNotice notice={changeoverNotice}/>
+        {r.followUp&&<ShortageSummary followUp={r.followUp} lang={lang}/>}
         <DailyChangeoverLoss seconds={dailyLoss}/>
         {/* 主役：予定差 */}
         <div className="work-result-summary" style={{
@@ -13062,7 +13141,11 @@ function workHistoryTimeline(order) {
   };
   add('start',order.startAt,{workerName:order.workerChanges?.[0]?.segment?.workerName||order.workerName||''});
   const operations=order.operationEvents||[];
-  for(const event of operations)add(event.type,event.at,event);
+  for(const event of operations){
+    add(event.type,event.at,event);
+    if(event.type==='notes_saved'&&event.noProductFollowUp&&Object.hasOwn(NO_PRODUCT_CHOICES,event.noProductFollowUp.kind))
+      add('no_product_follow_up',event.at,{workerId:event.workerId,workerName:event.workerName,followUp:event.noProductFollowUp});
+  }
   const recordedBoxIds=new Set(operations.filter(op=>op.type==='box_done').flatMap(op=>[
     op.source+':id:'+op.refId,op.source+':at:'+qrStamp(op.at)+':'+op.doneAfter]));
   for(const [source,events] of [['qr',order.qrCountEvents],['manual',order.manualBoxEvents]]){
@@ -13108,7 +13191,7 @@ function historyNoteSnapshots(order) {
 }
 const HISTORY_EVENT_LABELS={pause_review:'停止区分の確認・訂正',start:'作業開始',box_done:'1箱完了',box_undo:'1つ戻す',break:'休憩',support:'ライン応援',pause:'中断',
   resume:'再開',completion_pause:'完了後の停止',pause_end:'停止終了（作業終了）',anomaly:'異常',worker_change:'担当者変更',notes_saved:'不良数・コメント保存',
-  qr_blocked:'QR不一致・管理者解除待ち',qr_unlocked:'管理者解除',finish:'作業終了',adjust:'評価を調整',history_finish:'管理者が終了扱いに変更（評価対象外）',history_archive:'管理者が非表示に変更',history_restore:'管理者が非表示を解除'};
+  qr_blocked:'QR不一致・管理者解除待ち',qr_unlocked:'管理者解除',finish:'作業終了',no_product_follow_up:'製品が無い',adjust:'評価を調整',history_finish:'管理者が終了扱いに変更（評価対象外）',history_archive:'管理者が非表示に変更',history_restore:'管理者が非表示を解除'};
 function WorkHistoryDetail({order,onClose}) {
   const {lang}=useLang();
   const [filter,setFilter]=useState('all');
@@ -13116,7 +13199,7 @@ function WorkHistoryDetail({order,onClose}) {
   useEffect(()=>{if(['done','archived'].includes(order.status))return;const timer=setInterval(()=>setNow(Date.now()),1000);return()=>clearInterval(timer);},[order.status]);
   const timeline=React.useMemo(()=>workHistoryTimeline(order),[order]);
   const groups={boxes:['box_done','box_undo'],pauses:['break','support','pause','resume','pause_end','pause_review'],
-    reports:['anomaly','qr_blocked','qr_unlocked'],notes:['notes_saved'],workers:['worker_change']};
+    reports:['anomaly','qr_blocked','qr_unlocked'],notes:['notes_saved'],shortage:['no_product_follow_up'],workers:['worker_change']};
   const rows=filter==='all'?timeline:timeline.filter(event=>groups[filter]?.includes(event.type));
   const snapshots=historyNoteSnapshots(order);
   const metrics=calcLog(order,order.endAt||order.historyArchive?.at||now);
@@ -13142,6 +13225,7 @@ function WorkHistoryDetail({order,onClose}) {
       <span>{number((event.until-event.at)/60000)} <BiText value="分"/></span>
     </>:<BiText value="停止中"/>;
     if(event.type==='pause_review')return <span>{restText(lang,event.previousType==='support'?'ライン応援':'休憩')} → {restText(lang,event.reviewedType==='support'?'ライン応援':'休憩')}（{restText(lang,'再開時に本人が選択')}）</span>;
+    if(event.type==='no_product_follow_up')return <ShortageSummary followUp={event.followUp} lang={lang}/>;
     if(event.type==='notes_saved')return <>
       <span><BiText value="不良数"/>：{event.defectCount} <BiText value="個"/></span>
       <div className="history-comment"><BiText value="作業者コメント"/>：{event.workerComment||'—'}</div>
@@ -13172,7 +13256,7 @@ function WorkHistoryDetail({order,onClose}) {
       </section>}
       <section className="history-timeline"><div className="history-timeline-heading"><h3><BiText value="操作の記録（時刻順）"/></h3>
         <label><BiText value="表示内容"/> <select value={filter} onChange={e=>setFilter(e.target.value)}>
-          {[['all','すべて'],['boxes','箱数'],['pauses','休憩・ライン応援'],['reports','異常・QR不一致'],['notes','不良数・コメント'],['workers','担当者変更']].map(([value,label])=><option key={value} value={value}>{singleLanguageText(label,lang)}</option>)}
+          {[['all','すべて'],['boxes','箱数'],['pauses','休憩・ライン応援'],['reports','異常・QR不一致'],['notes','不良数・コメント'],['shortage','製品が無い'],['workers','担当者変更']].map(([value,label])=><option key={value} value={value}>{singleLanguageText(label,lang)}</option>)}
         </select></label>
       </div>
         <p className="history-record-note"><BiText value="保存済みの記録を表示しています。過去に保存されていない操作や時刻は復元できません。"/></p>
