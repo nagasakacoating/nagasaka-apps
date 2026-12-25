@@ -567,6 +567,18 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .evaluation-summary,.evaluation-detail-section{background:#fff;border:1px solid #d3deed;border-radius:12px;padding:14px;margin:12px 0}.evaluation-summary h3,.evaluation-detail-section h3{font-size:18px;color:#12306b;margin:0 0 12px}.evaluation-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px}.evaluation-metrics>div{display:grid;gap:4px;padding:10px;background:#f3f7fc;border-radius:8px;font-size:14px}.evaluation-metrics strong{font-size:24px;font-variant-numeric:tabular-nums}
 .evaluation-auto{padding:12px 14px;background:#edf5ff;border-left:4px solid #12306b;border-radius:6px;margin-top:12px;line-height:1.7}.evaluation-auto p{margin:5px 0}.evaluation-note{font-size:14px;color:#475569;line-height:1.6;margin:8px 0}
 .evaluation-chart{display:flex;gap:8px;overflow-x:auto;padding:12px 0;align-items:stretch}.evaluation-chart>button{display:grid;grid-template-rows:auto 140px auto;flex:1;min-width:100px;max-width:180px;gap:6px;background:#fff}.evaluation-chart strong{font-size:18px}.evaluation-bar-area{height:140px;position:relative;display:flex;align-items:end;justify-content:center;border-bottom:1px solid #94a3b8}.evaluation-bar{width:36px;display:block;border-radius:5px 5px 0 0}.evaluation-standard-line{position:absolute;left:0;right:0;border-top:1px dashed #64748b}
+
+.hourly-review{display:grid;gap:9px;margin-top:12px}
+.hourly-card{border:1px solid #cbd7e7;border-inline-start:4px solid #64748b;background:#fff;border-radius:12px;padding:10px 12px;min-width:0}
+.hourly-card[data-state="ahead"]{border-inline-start-color:#197244}.hourly-card[data-state="behind"]{border-inline-start-color:#b3261e}.hourly-card[data-state="missing"]{border-inline-start-color:#a15c06}
+.hourly-head{display:grid;grid-template-columns:minmax(160px,1fr) minmax(170px,1.5fr) minmax(150px,1fr);gap:10px;align-items:start}
+.hourly-clock{font-size:16px;font-weight:800;color:#17366c}.hourly-status{display:inline-block;margin-top:5px;border-radius:99px;padding:3px 9px;font-weight:750;background:#e9edf3;color:#344359;font-size:13px}
+[data-state="ahead"] .hourly-status{background:#e2f4e8;color:#146337}[data-state="behind"] .hourly-status{background:#f9e6e4;color:#922019}[data-state="missing"] .hourly-status{background:#fff1d8;color:#79500c}
+.hourly-stats{display:flex;flex-wrap:wrap;gap:2px 13px;align-items:baseline;font-size:14px}.hourly-stats strong{font-size:18px}.hourly-comparison,.hourly-sub{font-size:12px;color:#46566e}
+.hourly-actions{text-align:right}.hourly-actions button{min-height:38px;font-weight:700}
+.hourly-lines{margin:7px 0 0;padding:7px 0 0;border-top:1px solid #e4ebf4;list-style:none;display:grid;gap:5px}.hourly-lines li{display:flex;align-items:baseline;gap:4px 8px;flex-wrap:wrap;overflow-wrap:anywhere;font-size:13px}
+.hourly-tag{font-weight:750;white-space:nowrap;color:#234879}.hourly-tag[data-kind="rest"]{color:#79500c}.hourly-tag[data-kind="support"]{color:#174ea6}.hourly-tag[data-kind="other"]{color:#8e3330}.hourly-times{font-variant-numeric:tabular-nums}
+@media(max-width:600px){.hourly-head{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px}.hourly-actions{grid-column:1/-1;text-align:left}.hourly-card{padding:9px}}
 .evaluation-table-wrap{overflow:auto}.evaluation-table{width:100%;border-collapse:collapse;font-size:14px}.evaluation-table th{background:#12306b;color:white;padding:10px;white-space:nowrap;text-align:left}.evaluation-table td{padding:10px;border-bottom:1px solid #d3deed;min-width:55px;vertical-align:top}.evaluation-table td:last-child{min-width:250px;max-width:450px;line-height:1.6}.evaluation-table tr:nth-child(even){background:#f7f9fc}.evaluation-table time{white-space:nowrap}
 .evaluation-event{display:grid;grid-template-columns:65px 150px 100px minmax(0,1fr);gap:10px;border-bottom:1px solid #d3deed;padding:10px 0;font-size:14px}.evaluation-bottom-total{margin-top:22px}.evaluation-detail-section>button{margin:4px 8px 4px 0}
 @media(max-width:700px){.evaluation-main{padding:10px}.evaluation-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}.evaluation-event{grid-template-columns:60px minmax(0,1fr)}.evaluation-event>div{grid-column:1/-1}.evaluation-toolbar label{max-width:100%}.evaluation-summary,.evaluation-detail-section{padding:10px}.evaluation-metrics strong{font-size:22px}}
@@ -11833,6 +11845,23 @@ function ReportStartEditor({report}){
 
 /* 評価は標準時間÷実働時間。箱の完了時刻を基準に時間帯へ配賦する。 */
 const EVALUATION_TEXTS={
+ "標準より{minutes}分早い":["Lebih cepat {minutes} menit", "{minutes} min mais rápido", "Nhanh hơn chuẩn {minutes} phút"],
+ "標準より{minutes}分遅い":["Lebih lambat {minutes} menit", "{minutes} min mais lento", "Chậm hơn chuẩn {minutes} phút"],
+ "標準どおり":["Sesuai standar", "Conforme o padrão", "Đúng chuẩn"],
+ "判定できません":["Belum bisa dinilai", "Não foi possível avaliar", "Chưa thể đánh giá"],
+ "箱の完了時刻が不足":["Waktu selesai kotak tidak lengkap", "Horários de conclusão das caixas incompletos", "Thiếu giờ hoàn thành thùng"],
+ "標準時間が未登録":["Waktu standar belum terdaftar", "Tempo padrão não cadastrado", "Chưa đăng ký thời gian chuẩn"],
+ "実働なし":["Tidak ada waktu kerja aktif", "Sem tempo de trabalho ativo", "Không có thời gian làm việc thực tế"],
+ "10分ごとの詳細":["Rincian per 10 menit", "Detalhes a cada 10 minutos", "Chi tiết mỗi 10 phút"],
+ "作業した品番・作業名":["Produk / tugas", "Produto / tarefa", "Sản phẩm / công việc"],
+ "開始 {time}":["Mulai {time}", "Início {time}", "Bắt đầu {time}"],
+ "再開 {time}":["Lanjut {time}", "Retomada {time}", "Làm lại {time}"],
+ "作業終了 {time}（再開なし）":["Selesai {time} (tidak lanjut)", "Fim {time} (sem retomada)", "Kết thúc {time} (không tiếp tục)"],
+ "再開の記録なし":["Tidak ada catatan lanjut", "Retomada não registrada", "Không có ghi nhận làm lại"],
+ "休憩終了 {time}":["Istirahat berakhir {time}", "Fim da pausa {time}", "Kết thúc nghỉ {time}"],
+ "報告された休憩":["Istirahat terkonfirmasi", "Pausa confirmada", "Nghỉ đã xác nhận"],
+ "推定の休憩":["Perkiraan istirahat", "Pausa estimada", "Thời gian nghỉ ước tính"],
+ "時間帯をまたいだ休憩も、開始・再開は同じ時刻で表示します。推定の休憩は作業の再開記録とは別です。":["Jika istirahat melintasi jam, waktu mulai dan lanjut tetap sama. Perkiraan istirahat bukan catatan mulai kerja lagi.", "Uma pausa que atravessa duas horas mantém o mesmo início e retomada. Pausas estimadas não são registros de retomada.", "Khi giờ nghỉ kéo dài qua hai khung giờ, giờ bắt đầu và làm lại không đổi. Giờ nghỉ ước tính không phải ghi nhận tiếp tục."],
  '当日':['Hari','Dia','Ngày'], '対象日':['Tanggal acuan','Data de referência','Ngày xem'],
  '日別':['Per hari','Por dia','Theo ngày'], '週別':['Per minggu','Por semana','Theo tuần'], '月別':['Per bulan','Por mês','Theo tháng'], '年別':['Per tahun','Por ano','Theo năm'],
  '集計区間':['Rentang penilaian','Intervalo de avaliação','Khoảng đánh giá'],
@@ -12022,6 +12051,68 @@ function evaluationMetric(prepared,scope,worker='') {
   result.rate=!result.missing&&!result.unregistered&&result.eligibleActive>0?evaluationNumber(result.eligibleStd/result.eligibleActive*100):null;
   result.diff=result.eligibleStd-result.eligibleActive;
   return result;
+}
+function hourlyWorkContext(prepared,interval,worker){
+  const work=[],pauses=new Map();
+  for(const entry of prepared)for(const seg of entry.segments){
+    if(worker&&seg.key!==worker)continue;
+    const a=Math.max(interval.from,seg.from,entry.shiftStart||0),b=Math.min(interval.to,seg.to);
+    if(!(seg.from>0&&b>a))continue;
+    const order=entry.order,product=(order.kind==='task'?order.taskName:order.hinban)||'—';
+    const active=evaluationActiveMs(order,a,b)/60000;
+    if(active>0)work.push({product,part:order.kind==='task'?'':order.partNo,name:seg.name,proc:order.procName||order.procId,from:a,to:b,active});
+    for(const p of order.pauses||[]){
+      const kind=recordedPauseCategory(p),from=qrStamp(p.from),to=qrStamp(p.to);
+      if(!kind||!from||Math.min(b,to||b)<=Math.max(a,from))continue;
+      const name=seg.name,key=JSON.stringify([order.id,kind,from,to,seg.key]);
+      pauses.set(key,{kind,from,to,name,worker:seg.key,ended:to>0&&to===qrStamp(order.endAt)&&!order.evaluationProvisional});
+    }
+  }
+  return {work:work.sort((a,b)=>a.from-b.from),pauses:[...pauses.values()]};
+}
+function HourlyReview({children,prepared,worker,workers,confirmedRestRows,all,lang,onSelect}){
+  const {t}=useLang();
+  const tx=(key,values)=>evaluationText(key,lang,values);
+  const mins=value=>evaluationNumber(value)+' '+t('分');
+  const categories={rest:'休憩',support:'ライン応援',other:'その他停止'};
+  const entries=children.flatMap(child=>{
+    const {work,pauses}=hourlyWorkContext(prepared,child,worker);
+    for(const r of confirmedRestRows){
+      if(r.answer!==true||(worker&&r.workerId!==worker)||r.from>=child.to||r.to<=child.from)continue;
+      if(pauses.some(p=>p.kind==='rest'&&p.worker===r.workerId&&p.from<r.to&&(p.to||child.to)>r.from))continue;
+      pauses.push({kind:'rest',from:r.from,to:r.to,name:workers?.[r.workerId]?.name||'',confirmation:true,inferred:r.source==='inferred'&&!r.correctedAt});
+    }
+    return child.metric.count||pauses.length?[{child,work,pauses:pauses.sort((a,b)=>a.from-b.from)}]:[];
+  });
+  return <div className="hourly-review">
+    {entries.some(e=>e.pauses.length>0)&&<p className="hourly-sub">{tx('時間帯をまたいだ休憩も、開始・再開は同じ時刻で表示します。推定の休憩は作業の再開記録とは別です。')}</p>}
+    {entries.map(({child,work,pauses})=>{
+      const m=child.metric,delta=evaluationNumber(Math.abs(m.diff));
+      const state=m.active===0?'idle':m.rate===null?'missing':delta===0?'standard':m.diff>0?'ahead':'behind';
+      const status=state==='ahead'?tx('標準より{minutes}分早い',{minutes:delta}):state==='behind'?tx('標準より{minutes}分遅い',{minutes:delta}):tx(state==='missing'?'判定できません':state==='idle'?'実働なし':'標準どおり');
+      return <article className="hourly-card" key={child.from} data-state={state}>
+        <div className="hourly-head">
+          <div><div className="hourly-clock">{child.label}</div><span className="hourly-status">{status}</span></div>
+          <div className="hourly-stats">
+            {m.rate!==null&&<span>{tx('達成率')} <strong>{m.rate}%</strong></span>}
+            <span>{tx('完了箱数')} <b>{m.boxes}</b></span><span>{tx('実働')} <b>{mins(m.active)}</b></span>
+            {m.rate!==null&&<span className="hourly-comparison">{tx('標準')} {mins(m.std)}</span>}
+            {state==='missing'&&m.missing&&<span className="hourly-comparison">{tx('箱の完了時刻が不足')}</span>}
+            {state==='missing'&&m.unregistered&&<span className="hourly-comparison">{tx('標準時間が未登録')}</span>}
+          </div>
+          {m.count>0&&<div className="hourly-actions"><button type="button" onClick={()=>onSelect(child)}>{tx('10分ごとの詳細')}</button></div>}
+        </div>
+        {work.length>0&&<ul className="hourly-lines" aria-label={tx('作業した品番・作業名')}>{work.map((w,i)=><li key={i}>
+          <strong className="hourly-tag">{w.product}</strong>{w.part&&w.part!==w.product&&<span>{w.part}</span>}{(w.name||all&&w.proc)&&<span>{[w.name,all&&w.proc].filter(Boolean).join(' / ')}</span>}<span className="hourly-sub">{tx('実働')} {mins(w.active)}</span>
+        </li>)}</ul>}
+        {pauses.length>0&&<ul className="hourly-lines">{pauses.map((p,i)=><li key={i}>
+          <strong className="hourly-tag" data-kind={p.kind}>{tx(p.inferred?'推定の休憩':p.confirmation?'報告された休憩':categories[p.kind])}</strong>
+          <span className="hourly-times">{tx('開始 {time}',{time:evaluationClock(p.from,true)})} → {p.to?tx(p.confirmation?'休憩終了 {time}':p.ended?'作業終了 {time}（再開なし）':'再開 {time}',{time:evaluationClock(p.to,true)}):tx('再開の記録なし')}</span>
+          {p.name&&<span className="hourly-sub">{p.name}</span>}
+        </li>)}</ul>}
+      </article>;
+    })}
+  </div>;
 }
 function evaluationChildren(scope) {
   const children=[],kind=scope.kind==='years'?'year':scope.kind==='year'?'month':scope.kind==='month'?'days':scope.kind==='days'?'day':scope.kind==='day'?'hour':scope.kind==='hour'?'ten':'box';
@@ -12509,8 +12600,8 @@ function AnalyticsScreen({proc,master,workers,user,onBack,settingsByProc,onAdmin
         <div className="evaluation-chart">{visible.map((child,i)=><button key={i} disabled={!child.metric.count} onClick={()=>setPath([...path,child])}>
           <strong style={{color:color(child.metric)}}>{rateText(child.metric)}</strong><small>総合 {child.overallRate===null?'—':child.overallRate+'%'}</small><div className="evaluation-bar-area"><span className="evaluation-standard-line" style={{bottom:100/maxRate*100+'%'}}/><span className="evaluation-bar" style={{height:(child.metric.rate||0)/maxRate*100+'%',background:color(child.metric)}}/></div><span>{child.label}</span>
         </button>)}</div>
-        <div className="evaluation-table-wrap"><table className="evaluation-table"><thead><tr>{['集計区間','達成率','完了箱数','標準','実働','先行・遅れ','アプリの自動評価'].map(label=><th key={label}>{text(label)}</th>)}</tr></thead>
-          <tbody>{visible.map((child,i)=><tr key={i}><td><button disabled={!child.metric.count} onClick={()=>setPath([...path,child])}>{child.label}</button></td><td style={{color:color(child.metric)}}>{rateText(child.metric)}</td><td>{child.metric.boxes}</td><td>{child.metric.missing?'—':evaluationNumber(child.metric.std)}</td><td>{evaluationNumber(child.metric.active)}</td><td>{diffText(child.metric)}</td><td>{auto(child.metric)}</td></tr>)}</tbody></table></div>
+        {scope.kind==='day'?<HourlyReview children={children} prepared={prepared} worker={worker} workers={workers} confirmedRestRows={confirmedRestRows} all={all} lang={lang} onSelect={child=>setPath([...path,child])}/>:<div className="evaluation-table-wrap"><table className="evaluation-table"><thead><tr>{['集計区間','達成率','完了箱数','標準','実働','先行・遅れ','アプリの自動評価'].map(label=><th key={label}>{text(label)}</th>)}</tr></thead>
+          <tbody>{visible.map((child,i)=><tr key={i}><td><button disabled={!child.metric.count} onClick={()=>setPath([...path,child])}>{child.label}</button></td><td style={{color:color(child.metric)}}>{rateText(child.metric)}</td><td>{child.metric.boxes}</td><td>{child.metric.missing?'—':evaluationNumber(child.metric.std)}</td><td>{evaluationNumber(child.metric.active)}</td><td>{diffText(child.metric)}</td><td>{auto(child.metric)}</td></tr>)}</tbody></table></div>}
       </section>}
       {scope.kind==='ten'&&<section className="evaluation-detail-section"><h3>{scope.label}　{text('1箱ごと')}</h3>
         <p className="evaluation-note">{text('完了箱数は完了時刻の区間に計上します。時間帯をまたぐ箱の標準時間は、それぞれの区間の実働時間に応じて分けます。')}</p>
