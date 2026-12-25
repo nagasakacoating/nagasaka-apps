@@ -48,7 +48,6 @@
 .tablet-guide-link{display:inline-flex;flex-direction:column;align-items:center;justify-content:center;min-height:48px;padding:7px 14px;border:1px solid #b5c6e3;border-radius:9px;background:#f7f9fd;color:#12306b;text-decoration:none;font-weight:750}
 .tablet-guide-link:focus-visible{outline:3px solid #2072bc;outline-offset:3px}
 .tablet-guide-link small{color:#52627b;font-size:11px;margin-top:2px}
-.process-language-switch{min-height:36px;max-width:150px;border:1px solid #c7d6eb;border-radius:7px;padding:4px 7px;background:white;color:#12306b;font:inherit;font-size:12px}
 *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
 html,body{height:100%;overscroll-behavior:none}
 body{font-family:-apple-system,BlinkMacSystemFont,'Hiragino Kaku Gothic ProN','Yu Gothic',sans-serif;background:#F5F6F8;color:#1A1A1A}
@@ -98,8 +97,6 @@ button:focus-visible{outline:3px solid #4285d4;outline-offset:3px}
 .lang-user{display:flex;align-items:center;justify-content:flex-end;gap:12px;min-width:0}
 .fullscreen-toggle{display:inline-flex;align-items:center;justify-content:center;gap:5px;min-width:44px;min-height:44px;padding:6px 8px;border:1px solid #ffffff80;border-radius:7px;color:#fff;white-space:nowrap;flex-shrink:0;font-size:13px;font-weight:600}
 .fullscreen-toggle[aria-pressed=true]{background:#fff;color:#12306B}
-button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px solid #6786ad;border-radius:8px;background:#fff;color:#12306b;font-size:13px;font-weight:800;white-space:nowrap}
-.kanban-qr-dialog>header .return-japanese{margin-left:auto}
 .app-topbar>.lang-user{flex-wrap:wrap}
 .overlay-language{position:absolute;top:max(8px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));z-index:1}
 @media(max-width:520px){.overlay-language{top:4px;right:4px}}
@@ -108,9 +105,6 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .browser-address{width:100%;min-height:44px;margin:10px 0;padding:8px;border:1px solid #aab7c9;border-radius:6px}
 @media(max-width:560px){.app-topbar>.lang-user{flex-wrap:wrap;gap:6px}}
 @media(max-width:520px){.fullscreen-toggle-label{display:none}}
-.language-switch{display:flex;align-items:center;gap:2px;background:white;border-radius:8px;padding:3px;flex-shrink:0;color:#8A93A0;font-size:13px}
-.language-switch button{min-width:44px;min-height:38px;padding:6px 10px;color:#12306B;font-size:14px;font-weight:700;border-radius:6px}
-.language-switch button[aria-pressed=true]{background:#12306B;color:white}
 .user-name{display:flex;align-items:center;gap:5px;min-width:0;font-size:14px;font-weight:600;overflow-wrap:anywhere}
 .user-name span{min-width:0}
 .app-footer{background:#EDEFF3;border-top:1px solid #E3E7ED;display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:10px max(16px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(16px,env(safe-area-inset-left));flex-shrink:0;min-width:0}
@@ -313,7 +307,7 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 .workrun-qr-state{border:1px solid #b9c7dd;border-radius:8px;padding:8px 12px;background:#eaf2ff;color:#12306b;font-size:15px;font-weight:700;display:flex;align-items:center;justify-content:space-between;gap:10px}.workrun-qr-state.is-blocked{background:#fce8e7;color:#9f2020;border-color:#e1aaa6}.workrun-qr-state>strong{font-size:25px;font-variant-numeric:tabular-nums}
 .workrun-screen .workrun-layout[data-has-qr=false]{grid-template-columns:1fr;grid-template-rows:auto 1fr}
 .workrun-screen>.app-footer{flex-direction:row!important;flex-wrap:nowrap;gap:8px;padding:6px 12px;min-height:54px}.workrun-screen>.app-footer>.footer-context{flex:1 1 auto!important;overflow:visible!important}.workrun-screen>.app-footer>.footer-actions{flex:0 1 auto!important;overflow:visible!important;margin-left:auto}.workrun-screen .app-footer .footer-button{padding:5px 12px!important;font-size:13px;min-height:40px}
-@media(min-width:761px) and (max-height:700px){.workrun-screen>.app-topbar{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) auto;gap:10px;min-height:64px;padding:6px 12px}.workrun-screen .topbar-context{grid-column:1;grid-row:1}.workrun-screen .topbar-title{grid-column:2;grid-row:1;text-align:center;font-size:18px}.workrun-screen .app-topbar>.lang-user{grid-column:3;grid-row:1;flex-wrap:nowrap;gap:6px;max-width:none}}
+@media(min-width:761px) and (max-height:700px){.workrun-screen>.app-topbar{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) auto;gap:10px;min-height:64px;padding:6px 12px}.workrun-screen .topbar-context{grid-column:1;grid-row:2}.workrun-screen .topbar-title{grid-column:2;grid-row:2;text-align:center;font-size:18px}.workrun-screen .app-topbar>.lang-user{grid-column:3;grid-row:2;flex-wrap:nowrap;gap:6px;max-width:none}}
 @media(max-width:760px){.workrun-screen .workrun-layout{display:flex!important;flex-direction:column!important;overflow:auto!important}.workrun-screen .workrun-layout>.workrun-observe,.workrun-screen .workrun-layout>.workrun-controls{flex:none!important;overflow:visible!important}.workrun-camera-card .qr-camera-video{height:clamp(180px,28dvh,280px)}}
 @media(max-width:520px){
  .workrun-pause{gap:8px;padding:8px 12px;font-size:16px}
@@ -392,8 +386,8 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 @container(min-width:650px){.product-info .shape-point-list.is-single .shape-point-card{display:grid;grid-template-columns:minmax(0,1.2fr) minmax(0,1fr);gap:10px 16px;align-items:start}.product-info .shape-point-list.is-single .shape-point-description{margin-top:0}}
 @container(max-width:600px){.product-info .info-step-row,.product-info .info-box-row{grid-template-columns:minmax(0,1fr)}.product-info .info-step-row:not(:has(img)){grid-template-columns:30px minmax(0,1fr)}.product-info .info-step-row>span:first-child{grid-column:1/-1}.product-info .info-step-row img{height:210px!important}.product-info .kanban-info-detail>div{grid-template-columns:minmax(0,1fr)}}
 @container(max-width:480px){.sheet-readable-row{grid-template-columns:30px minmax(0,1fr)}.sheet-readable-row img{grid-column:2;height:190px!important}.sheet-readable-row>div:last-child{grid-column:2}}
-@media(min-width:761px){.info-screen>.app-topbar{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) auto;gap:10px;min-height:64px;padding:6px 12px}.info-screen .topbar-context{grid-column:1;grid-row:1}.info-screen .topbar-title{grid-column:2;grid-row:1;text-align:center;font-size:20px}.info-screen .app-topbar>.lang-user{grid-column:3;grid-row:1;flex-wrap:nowrap;gap:6px;max-width:none}}
-@media(max-width:760px){.info-screen .info-main>.info-toolbar{flex-wrap:wrap;gap:6px;padding:6px 10px}.info-process-picker{width:100%;flex:1 0 100%}.info-screen .info-main .info-tabs{flex:1 0 100%!important}.info-screen .app-topbar{min-height:0;padding:8px 12px;gap:5px;grid-template-columns:minmax(0,1fr) auto}.info-screen .topbar-title{font-size:18px;grid-column:1;grid-row:1}.info-screen .topbar-context{grid-column:1;grid-row:2}.info-screen .app-topbar>.lang-user{grid-column:2;grid-row:1/3;max-width:140px;flex-wrap:wrap;gap:3px}.info-screen .user-name{font-size:12px}.info-identity{font-size:16px;gap:4px 10px}.info-identity>strong{font-size:21px}.info-screen .info-main>.info-content{padding:10px!important}.master-editor-dialog .shape-point-edit-row{grid-template-columns:minmax(0,1fr)}}
+@media(min-width:761px){.info-screen>.app-topbar{grid-template-columns:minmax(0,1fr) minmax(0,1.1fr) auto;gap:10px;min-height:64px;padding:6px 12px}.info-screen .topbar-context{grid-column:1;grid-row:2}.info-screen .topbar-title{grid-column:2;grid-row:2;text-align:center;font-size:20px}.info-screen .app-topbar>.lang-user{grid-column:3;grid-row:2;flex-wrap:nowrap;gap:6px;max-width:none}}
+@media(max-width:760px){.info-screen .info-main>.info-toolbar{flex-wrap:wrap;gap:6px;padding:6px 10px}.info-process-picker{width:100%;flex:1 0 100%}.info-screen .info-main .info-tabs{flex:1 0 100%!important}.info-screen .app-topbar{min-height:0;padding:8px 12px;gap:5px;grid-template-columns:minmax(0,1fr) auto}.info-screen .topbar-title{font-size:18px;grid-column:1;grid-row:2}.info-screen .topbar-context{grid-column:1;grid-row:3}.info-screen .app-topbar>.lang-user{grid-column:2;grid-row:2/4;max-width:140px;flex-wrap:wrap;gap:3px}.info-screen .user-name{font-size:12px}.info-identity{font-size:16px;gap:4px 10px}.info-identity>strong{font-size:21px}.info-screen .info-main>.info-content{padding:10px!important}.master-editor-dialog .shape-point-edit-row{grid-template-columns:minmax(0,1fr)}}
 
 /* Large photo review, including the master editor shown on the tablet. */
 .master-editor-dialog{width:calc(100vw - 24px)!important;max-width:none!important;height:calc(100dvh - 24px)!important}
@@ -617,16 +611,33 @@ button.return-japanese{flex-shrink:0;min-height:44px;padding:5px 9px;border:1px 
 @media(max-width:600px){.plan-next-card{grid-template-columns:minmax(0,1fr)}.plan-next-card>.plan-start-actions{grid-column:1;grid-row:3}.plan-next-card>.plan-break-target{grid-template-columns:minmax(0,1fr)}}
 
 
-/* Show every start-screen language without opening a menu. */
-.process-screen>.app-topbar{grid-template-columns:minmax(0,1fr);gap:10px}
+/* Compact, native-language shortcuts at the upper right on each screen. */
+.outline-language-shortcuts{display:flex;max-width:100%;min-width:0;flex-wrap:wrap;justify-content:flex-end;align-items:center;gap:4px}
+button.outline-language-button,.om-header button.outline-language-button{
+  min-height:42px;min-width:42px;padding:4px 8px;border:1px solid #8ea5c8;border-radius:7px;
+  font-size:12px;font-weight:750;line-height:1.25;background:#fff;color:#12306b;white-space:normal;overflow-wrap:anywhere
+}
+.outline-language-button:focus-visible{outline:3px solid #eab84f;outline-offset:1px}
+.topbar-language{grid-column:1/-1;grid-row:1;min-width:0;align-self:start}
+.process-screen>.app-topbar{grid-template-columns:minmax(0,1fr);gap:6px}
 .process-screen .app-topbar>.topbar-context{display:none}
-.process-screen .app-topbar>.topbar-title{grid-column:1;grid-row:1}
-.process-screen .app-topbar>.lang-user{grid-column:1;grid-row:2;flex-wrap:wrap!important;justify-content:center;max-width:none}
-.start-language-buttons{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;flex:1 0 100%;width:100%;max-width:760px}
-.start-language-buttons>button{min-width:0;min-height:52px;padding:10px 12px;border:3px solid transparent;border-radius:9px;background:#fff;color:#12306b;font-size:16px;font-weight:700;line-height:1.4;white-space:normal;overflow-wrap:break-word}
-.start-language-buttons>button[aria-pressed=true]{background:#dbeafe;border-color:#75b6ff;color:#0d2450}
-.start-language-buttons>button:focus-visible{outline:3px solid #facc15;outline-offset:2px}
-@media(max-width:600px){.start-language-buttons{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.process-screen .app-topbar>.topbar-title{grid-column:1;grid-row:2}
+.process-screen .app-topbar>.lang-user{grid-column:1;grid-row:3;flex-wrap:wrap!important;justify-content:center;max-width:none}
+.workrun-screen>.app-topbar>.topbar-language{flex:1 0 100%;min-width:0}
+.login-language{position:fixed;z-index:20;top:max(8px,env(safe-area-inset-top));right:max(8px,env(safe-area-inset-right));max-width:calc(100% - 16px)}
+.overlay-language{max-width:calc(100% - 16px)}
+.om-header>.outline-language-shortcuts,.bi-dialog>.outline-language-shortcuts,.work-dialog-header>.outline-language-shortcuts{order:-1;flex:1 0 100%;margin-bottom:4px}
+.photo-viewer-header,.kanban-qr-dialog>header,.work-dialog-header{flex-wrap:wrap}
+.photo-viewer-header .outline-language-shortcuts,.kanban-qr-dialog>header .outline-language-shortcuts{margin-left:auto}
+@media(max-width:1100px){
+  .app-topbar>.topbar-title{grid-row:2}
+  .app-topbar>.topbar-context,.app-topbar>.lang-user{grid-row:3}
+}
+@media(max-width:700px){
+  .app-topbar>.lang-user{grid-row:4}
+  button.outline-language-button{padding-inline:6px}
+}
+@media print{.topbar-language,.overlay-language,.outline-language-shortcuts{display:none!important}}
 
 /* Compact fixed work header on landscape tablets; keep the scrolling controls tall. */
 @media (orientation:landscape) and (min-width:600px){
@@ -1021,7 +1032,7 @@ function QrDialog({title,onClose,busy,children,wide=false}){
   useEffect(()=>{const previous=document.activeElement,els=[document.documentElement,document.body],old=els.map(el=>el.style.overflow);els.forEach(el=>el.style.overflow='hidden');close.current&&close.current.focus();return()=>{els.forEach((el,i)=>el.style.overflow=old[i]);if(previous&&previous.isConnected)previous.focus();};},[]);
   return ReactDOM.createPortal(<div className="kanban-qr-backdrop" onClick={e=>{e.stopPropagation();if(e.target===e.currentTarget&&!busy)onClose();}} onKeyDown={e=>{e.stopPropagation();if(e.key==='Escape'&&!busy){e.preventDefault();onClose();}if(e.key==='Tab'){const controls=Array.from(ref.current.querySelectorAll('button:not([disabled]),input:not([disabled]),textarea:not([disabled]),select:not([disabled]),[tabindex="0"]')).filter(x=>x.getClientRects().length);const first=controls[0],last=controls[controls.length-1];if(e.shiftKey&&document.activeElement===first){e.preventDefault();last.focus();}else if(!e.shiftKey&&document.activeElement===last){e.preventDefault();first.focus();}}}}>
     <section ref={ref} role="dialog" aria-modal="true" aria-labelledby="kanban-qr-title" className="kanban-qr-dialog" style={wide?{width:'min(1000px,100%)'}:undefined}>
-      <header><strong id="kanban-qr-title"><BiText value={title}/></strong><ReturnJapaneseButton/><button type="button" ref={close} onClick={onClose} disabled={busy}><BiText value="閉じる"/></button></header>
+      <header><strong id="kanban-qr-title"><BiText value={title}/></strong><LanguageShortcuts/><button type="button" ref={close} onClick={onClose} disabled={busy}><BiText value="閉じる"/></button></header>
       <div className="kanban-qr-body">{title==='作業手順'&&<TranslationStatus/>}{children}</div>
     </section>
   </div>,document.body);
@@ -3126,7 +3137,7 @@ function ImageModal({ src, onClose, caption, onLongPress }) {
     <div ref={viewer} className="photo-viewer" role="dialog" aria-modal="true" aria-labelledby="photo-viewer-title" onClick={(e) => e.stopPropagation()}>
       <div className="photo-viewer-header"><div><div id="photo-viewer-title"><BiText value={caption || '画像を拡大表示'} /></div>
         {onLongPress && <div className="photo-hold-hint"><BiText value="長押しで写真の削除確認" /></div>}</div>
-        <ReturnJapaneseButton/>
+        <LanguageShortcuts/>
         <button type="button" ref={closeButton} onClick={(e) => {e.stopPropagation();onClose();}} className="photo-viewer-close" aria-label="拡大表示を閉じる / Tutup tampilan gambar"><BiText value="閉じる" /></button>
       </div>
       <PhotoCopyControls key={src} src={src} caption={caption} copyRef={copyRef} />
@@ -3282,30 +3293,26 @@ function BrowserControls() {
     </QrDialog>}
   </div>;
 }
-function ReturnJapaneseButton() {
-  const {lang,returnToJapanese,setLang}=useLang();
-  if(!lang||lang==='ja')return null;
-  return <button type="button" className="return-japanese" lang="ja" translate="no"
-    onClick={()=>{if(returnToJapanese)returnToJapanese();else setLang?.('ja');}}>日本語に戻す</button>;
+const OUTLINE_LANGUAGE_BUTTONS={
+  ja:'日本語に戻す',
+  id:'Ubah ke Bahasa Indonesia',
+  'pt-BR':'Português (Brasil)',
+  vi:'Tiếng Việt'
+};
+function LanguageShortcuts() {
+  const {lang='ja',setLang,extraLanguages}=useLang();
+  const available=extraLanguages?Object.keys(OUTLINE_LANGUAGE_BUTTONS):['ja','id'];
+  return <div className="outline-language-shortcuts" role="group"
+    aria-label={singleLanguageText('言語',lang)} translate="no">
+    {available.filter(code=>code!==lang).map(code=><button key={code} type="button" lang={code}
+      className="outline-language-button" onClick={()=>setLang?.(code)}>{OUTLINE_LANGUAGE_BUTTONS[code]}</button>)}
+  </div>;
 }
-function OverlayJapaneseButton() {
-  const {lang}=useLang();
-  return lang!=='ja'&&<div className="overlay-language"><ReturnJapaneseButton/></div>;
+function OverlayLanguageShortcuts() {
+  return <div className="overlay-language"><LanguageShortcuts/></div>;
 }
 function LangUser({ user, showFullscreen = false }) {
-  const { lang, setLang, singleLanguage, startScreen } = useLang();
   return <div className="lang-user">
-    {startScreen ? <div className="start-language-buttons" role="group" aria-label="言語 / Bahasa / Idioma / Ngôn ngữ" translate="no">
-      {Object.entries(PROCESS_LANGUAGES).map(([code,label])=><button type="button" key={code} lang={code} aria-pressed={lang===code} onClick={()=>setLang(code)}>{label}</button>)}
-    </div> : singleLanguage ? <select className="process-language-switch" aria-label={singleLanguageText('言語', lang)}
-      value={lang} onChange={e=>{setLang(e.target.value);e.currentTarget.blur();}}>
-      {Object.entries(PROCESS_LANGUAGES).map(([code,label])=><option key={code} value={code} lang={code}>{label}</option>)}
-    </select> : <div className="language-switch" role="group" aria-label="言語 / Bahasa">
-      <button onClick={() => setLang('ja')} aria-pressed={lang === 'ja'}>JP</button>
-      <span aria-hidden="true">⇄</span>
-      <button onClick={() => setLang('id')} aria-pressed={lang === 'id'}>ID</button>
-    </div>}
-    <ReturnJapaneseButton />
     {showFullscreen && <><FullscreenButton /><BrowserControls /><TranslationStatus/></>}
     {user && <div className="user-name">👤 <span>{user.displayName || user.email?.split('@')[0] || 'ユーザー'}</span></div>}
   </div>;
@@ -3313,6 +3320,7 @@ function LangUser({ user, showFullscreen = false }) {
 function TopBar({ title, left, onBack, user, productTitle }) {
   const { t } = useLang();
   return <header className="app-topbar">
+    <div className="topbar-language"><LanguageShortcuts/></div>
     <div className="topbar-context">
       {onBack && <button className="topbar-back" onClick={onBack}>‹ <BiText value={t('戻る')} /></button>}
       {left && <div className="topbar-process">{left}</div>}
@@ -3383,7 +3391,7 @@ function QRScannerModal({
     justifyContent: 'center',
     padding: 24
   }}>
-      <OverlayJapaneseButton/>
+      <OverlayLanguageShortcuts/>
       <div style={{
       background: '#fff',
       borderRadius: 16,
@@ -3502,7 +3510,7 @@ function VideoModal({
     justifyContent: 'center',
     padding: 24
   }}>
-      <OverlayJapaneseButton/>
+      <OverlayLanguageShortcuts/>
       <div style={{
       width: '100%',
       maxWidth: 900
@@ -5420,7 +5428,7 @@ function WorkersPanel({
     justifyContent: 'center',
     padding: 20
   }}>
-      <OverlayJapaneseButton/>
+      <OverlayLanguageShortcuts/>
       <div role="dialog" aria-modal="true" aria-label="担当者管理" style={{
       background: '#fff',
       borderRadius: 14,
@@ -5554,7 +5562,7 @@ function RenameModal({
     justifyContent: 'center',
     padding: 24
   }}>
-      <OverlayJapaneseButton/>
+      <OverlayLanguageShortcuts/>
       <div style={{
       background: '#fff',
       borderRadius: 16,
@@ -8896,7 +8904,7 @@ function OutlineMetronome({proc,user,master={},productHint='',productHintId='',s
       {message&&<small className="om-dock-message" role={error?'alert':'status'}>{tr(message)}</small>}
     </div>}
     {occupied&&<dialog className="outline-metro-dialog" ref={dialog} aria-label={tr('name')} onCancel={e=>{e.preventDefault();close();}}>
-      <header className="om-header"><h2>{tr('name')}　{proc.no} {omProcessName(proc,lang)}</h2><div className="om-actions">
+      <header className="om-header"><LanguageShortcuts/><h2>{tr('name')}　{proc.no} {omProcessName(proc,lang)}</h2><div className="om-actions">
         <button type="button" disabled={saving} onClick={()=>setShown('dock')}>{tr('mini')}</button><button type="button" disabled={saving} onClick={close}>{tr('close')}</button>
       </div></header>
       <div className="om-body">
@@ -11405,7 +11413,7 @@ const needsQr=!!(!isTask&&(kanbanRules(m).length>0||log.qrMode==='kanban-v1'||lo
       <WorkerMessageInbox key={log.workerId||''} workerId={log.workerId} workerName={log.workerName} user={user}/>
       {showRestPreview&&<div role="dialog" aria-modal="true" aria-label={restText(lang,"休憩をしましたか？")} style={{position:'fixed',inset:0,zIndex:9999,background:'rgba(0,0,0,.65)',display:'flex',alignItems:'center',justifyContent:'center',padding:16}}>
         <div style={{background:'#fff',color:'#172033',borderRadius:16,padding:24,width:'min(540px,95vw)',textAlign:'center'}}>
-          <h2>{restText(lang,"休憩をしましたか？")}</h2><p>{restText(lang,"休憩記録の確認")}</p>
+          <LanguageShortcuts/><h2>{restText(lang,"休憩をしましたか？")}</h2><p>{restText(lang,"休憩記録の確認")}</p>
           <div style={{fontSize:32,fontWeight:700}}>{fmtHM(restCandidate.from)} ～ {fmtHM(restCandidate.to)}</div>
           <p style={{fontSize:24}}>{restText(lang,'休憩時間')}：{restCandidate.minutes} {restText(lang,'分')}</p>{restAnswerError&&<p role="alert" style={{color:'#b3261e'}}>{restText(lang,REST_CONFIRMATION_I18N[restAnswerError]?restAnswerError:'休憩確認を保存できませんでした。再試行してください。')}</p>}
           <div style={{display:'flex',gap:16}}>{[[true,restText(lang,'はい'),'#16803c'],[false,restText(lang,'いいえ'),'#b3261e']].map(([answer,label,color])=><button key={label} style={{flex:1,minHeight:64,background:color,color:'#fff',fontSize:24,border:0,borderRadius:10}} disabled={restAnswerBusy} onClick={()=>answerRestConfirmation(answer)}>{label}</button>)}</div>
@@ -11732,7 +11740,7 @@ function AnomalyModal({
     justifyContent: 'center',
     padding: 24
   }}>
-      <OverlayJapaneseButton/>
+      <OverlayLanguageShortcuts/>
       <div style={{
       background: '#fff',
       borderRadius: 16,
@@ -11826,7 +11834,7 @@ function OutModal({
     justifyContent: 'center',
     padding: 24
   }}>
-      <OverlayJapaneseButton/>
+      <OverlayLanguageShortcuts/>
       <div className="work-dialog" role="dialog" aria-modal="true" aria-label={t('作業終了')} style={{
       background: '#fff',
       borderRadius: 16,
@@ -12848,7 +12856,7 @@ function AdjustModal({
     justifyContent: 'center',
     padding: 24
   }}>
-      <OverlayJapaneseButton/>
+      <OverlayLanguageShortcuts/>
       <div style={{
       background: '#fff',
       borderRadius: 16,
@@ -13069,7 +13077,7 @@ function ResultModal({
             color: 'rgba(255,255,255,.85)'
           }}><BiText value={r.title} /></div>
           </div>
-          <ReturnJapaneseButton/>
+          <LanguageShortcuts/>
           <button type="button" className="work-dialog-close" onClick={onClose} disabled={returnBusy}><BiText value="閉じる"/></button>
         </div>
         <div className="work-dialog-body">
@@ -13723,7 +13731,7 @@ function AdminPinDialog({mode,onConfirm,onCancel,busy,error}){
     if(setup&&!confirmStep){if(pin.length===4)setConfirmStep(true);return;}
     if(valid)onConfirm(pin);
   };
-  return <div className="admin-pin-backdrop" role="presentation"><OverlayJapaneseButton/><div className="admin-pin-dialog" role="dialog" aria-modal="true" aria-label="管理者コード">
+  return <div className="admin-pin-backdrop" role="presentation"><OverlayLanguageShortcuts/><div className="admin-pin-dialog" role="dialog" aria-modal="true" aria-label="管理者コード">
     <h2>🔒 管理者{setup?'コード初期登録':'ロック解除'}</h2>
     <p>{setup?(confirmStep?'確認のため、同じ4桁をもう一度入力してください。':'全タブレット共通の数字4桁を登録します。'):'管理者コード（数字4桁）を入力してください。'}</p>
     <div className="admin-pin-dots" aria-label={`${active.length}桁入力済み`}>{[0,1,2,3].map(i=><span key={i} className={i<active.length?'filled':''}></span>)}</div>
@@ -13783,7 +13791,6 @@ function App() {
     }
   });
   useEffect(() => {
-    document.documentElement.lang = lang;
     try {
       localStorage.setItem('outline-language', lang);
     } catch (e) {}
@@ -14045,19 +14052,22 @@ function App() {
     progress:automaticTranslations.progress,
     retry:()=>{viewedTranslations.retry();automaticTranslations.retry();}
   };
-  function returnToJapanese() {
-    setLang('ja');
-    changeProcessLang('ja');
+  const extraLanguages=hasProcessLanguages(view.proc?.id)&&(singleLanguage||view.name==='analytics');
+  const startLanguage=Object.hasOwn(PROCESS_LANGUAGES,processLang)?processLang:lang;
+  const shownLanguage=!user?lang:view.name==='proc'?startLanguage:extraLanguages?startLanguage:lang;
+  useEffect(()=>{document.documentElement.lang=shownLanguage;},[shownLanguage]);
+  function switchDisplayedLanguage(next) {
+    changeProcessLang(next);
+    if(next==='ja'||next==='id')setLang(next);
   }
   const ctx = {
     lang,
-    setLang,
-    returnToJapanese,
+    setLang:switchDisplayedLanguage,
     requestUpdate:()=>updateCheck.current?.(),
     ...makeT(lang)
   };
-  if (!ready) return <LangCtx.Provider value={ctx}><div className="login-language"><ReturnJapaneseButton/></div><LoadingScreen /></LangCtx.Provider>;
-  if (!user) return <LangCtx.Provider value={ctx}><div className="login-language"><LangUser /></div><LoginScreen /><BilingualDialog /></LangCtx.Provider>;
+  if (!ready) return <LangCtx.Provider value={ctx}><div className="login-language"><LanguageShortcuts/></div><LoadingScreen /></LangCtx.Provider>;
+  if (!user) return <LangCtx.Provider value={ctx}><div className="login-language"><LanguageShortcuts/></div><LoginScreen /><BilingualDialog /></LangCtx.Provider>;
 
   /* QRガイド読取 → 品番解決 */
   function resolveScan(text) {
@@ -14165,21 +14175,18 @@ function App() {
       {adminRequest==='loading'&&<div className="admin-pin-backdrop"><div className="admin-pin-dialog">管理者コードを確認中…</div></div>}
       {adminRequest==='error'&&<div className="admin-pin-backdrop"><div className="admin-pin-dialog"><p className="admin-pin-error">{adminError}</p><button onClick={()=>setAdminRequest(null)}>閉じる</button></div></div>}
   </>;
-  function changeStartLanguage(next) {
-    changeProcessLang(next);
-    if(next==='ja'||next==='id')setLang(next);
-  }
-  const startLanguage=Object.hasOwn(PROCESS_LANGUAGES,processLang)?processLang:lang;
-  const screenContext = view.name==='proc' ? {...ctx,lang:startLanguage,setLang:changeStartLanguage,singleLanguage:true,startScreen:true} : singleLanguage ? {...ctx, lang:screenLang, setLang:changeProcessLang, singleLanguage:true,viewedTranslations:processTranslations} : view.name==='analytics'&&hasProcessLanguages(view.proc?.id)&&Object.hasOwn(PROCESS_LANGUAGES,processLang)?{...ctx,lang:processLang}:ctx;
+  const screenContext = view.name==='proc' ? {...ctx,lang:startLanguage,singleLanguage:true,extraLanguages:true}
+    : singleLanguage ? {...ctx,lang:screenLang,singleLanguage:true,extraLanguages:true,viewedTranslations:processTranslations}
+    : extraLanguages ? {...ctx,lang:shownLanguage,extraLanguages:true} : ctx;
   return <LangCtx.Provider value={screenContext}>
       <BiText value={screen} /><BilingualDialog />
       {(err||(view.name==='workrun'&&!orders[view.logId])||(view.name==='worksheet'&&!orders[view.orderId]))&&
-        <div className="login-language"><ReturnJapaneseButton/></div>}
+        <div className="login-language"><LanguageShortcuts/></div>}
       <BiText value={QR_ENABLED && scanHome && <QRScannerModal expectedValue="" label="ガイドQRを読み取ってください" onSuccess={resolveScan} onClose={() => setScanHome(false)} />} />
       <AdminSessionLock locked={adminLocked}>
         <div className="admin-pin-backdrop" style={{position:'relative',minHeight:'100dvh',background:'#f5f6f8'}}><div className="admin-pin-dialog"><h2>🔒 管理者ロック中</h2><p><BiText value="管理者コードを入力すると、ロック前の画面から編集を再開できます。" other="Masukkan kode pengelola untuk melanjutkan pengeditan dari tampilan sebelum dikunci." /></p><div className="admin-pin-actions"><button onClick={()=>setView({name:'work',proc:view.proc})}>作業画面へ戻る</button><button className="admin-pin-primary" onClick={()=>adminGuard(()=>{})}>4桁コードで解除</button></div></div></div>
         {adminLocked&&adminPrompt}
-        {adminLocked&&adminRequest!=='ready'&&<OverlayJapaneseButton/>}
+        {adminLocked&&adminRequest!=='ready'&&<OverlayLanguageShortcuts/>}
       </AdminSessionLock>
       {!adminLocked&&adminPrompt}
     </LangCtx.Provider>;
@@ -14375,6 +14382,7 @@ function showBiDialog(kind, message, initial = '', options = {}) {
   return new Promise((resolve) => {biDialogQueue.push({ kind, message, initial, resolve, ...options });if (!biDialog) {biDialog = biDialogQueue.shift();notifyBi();}});
 }
 function BilingualDialog() {
+  const {lang}=useLang();
   React.useSyncExternalStore(subscribeBi, () => biVersion, () => 0);
   const [input, setInput] = useState('');const field = useRef(null),returnFocus = useRef(null);
   useEffect(() => {
@@ -14385,15 +14393,15 @@ function BilingualDialog() {
   }, [biDialog]);
   if (!biDialog) return null;
   const job = biDialog;
-  const pauseLabel=key=>restText(job.pauseLang||'ja',key);
+  const pauseLabel=key=>restText(lang||job.pauseLang||'ja',key);
   function close(ok) {if(biDialog!==job)return;const result = job.kind === 'prompt' ? ok ? input : null : ok;biDialog = biDialogQueue.shift() || null;job.resolve(result);notifyBi();}
   return <div className="bi-dialog-backdrop" onKeyDown={(e) => {
     if (e.key === 'Escape') {e.preventDefault();close(false);}
     if (e.key === 'Tab') {const controls = e.currentTarget.querySelectorAll('input,button');const first = controls[0],last = controls[controls.length - 1];if (e.shiftKey && document.activeElement === first) {e.preventDefault();last.focus();} else if (!e.shiftKey && document.activeElement === last) {e.preventDefault();first.focus();}}
   }}><div className="bi-dialog" role="alertdialog" aria-modal="true" aria-labelledby="bi-dialog-message">
-    <ReturnJapaneseButton/>
+    <LanguageShortcuts/>
     <div id="bi-dialog-message" style={{ fontSize: 17, lineHeight: 1.6 }}>
-      {job.kind==='pause-kind'?<div translate="no" lang={job.pauseLang}>
+      {job.kind==='pause-kind'?<div translate="no" lang={lang||job.pauseLang}>
         <strong>{pauseLabel('これまでは休憩でしたか？ ライン応援でしたか？')}</strong>
         <p>{fmtHM(job.pauseFrom)}–{fmtHM(job.pauseUntil)}</p>
         <p>{pauseLabel('現在の記録')}　{pauseLabel(job.recordedType==='support'?'ライン応援':'休憩')}</p>
